@@ -1,0 +1,4 @@
+interface:
+  display_name: "Design Principles"
+  short_description: "Define and apply project-specific engineering principles"
+  default_prompt: "Use $design-principles to identify recurring tradeoffs in this repository and draft principles with examples and exceptions."

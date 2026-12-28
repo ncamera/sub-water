@@ -1,0 +1,4 @@
+interface:
+  display_name: "Project Goals"
+  short_description: "Connect software outcomes to measurable subsystem goals"
+  default_prompt: "Use $project-goals to map one user outcome to subsystem checks, targets, and guardrails in this project."

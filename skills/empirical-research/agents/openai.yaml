@@ -1,0 +1,4 @@
+interface:
+  display_name: "Empirical Research"
+  short_description: "Test software decisions against project goals and evidence"
+  default_prompt: "Use $empirical-research to compare a proposed change with the current behavior and run the smallest useful test."
