@@ -6,10 +6,17 @@
 class APlayerController;
 class UCanvas;
 class UFont;
+struct FSlateFontInfo;
+
+namespace ShipType
+{
+    FString KeyName(const FKey& Key,bool Long=false);
+    void Fit(FSlateFontInfo& Type,const FString& Text,float Width);
+}
 
 struct FShipValues
 {
-    float Fov=83, SensitivityX=1, SensitivityY=1, ChaseDistance=8.5f;
+    float Fov=83, SensitivityX=1, SensitivityY=1, ChaseDistance=11.f;
     float Bloom=.47f, Vignette=.28f, Caustics=1, UIScale=1;
     float Master=1, Ambience=1, Engine=1, Effects=1, Sonar=1;
     bool LevelTravel=false, InvertY=false, ToggleBoost=false, ReducedMotion=false;

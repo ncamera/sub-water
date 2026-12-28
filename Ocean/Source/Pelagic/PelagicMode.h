@@ -8,6 +8,7 @@
 #include "PelagicMode.generated.h"
 
 class FSignalMeter;
+class UTexture2D;
 class UCameraComponent;
 class UProceduralMeshComponent;
 class UMaterialInstanceDynamic;
@@ -35,6 +36,9 @@ private:
     UPROPERTY() TObjectPtr<UCameraComponent> Camera;
     UPROPERTY() TArray<TObjectPtr<UProceduralMeshComponent>> Parts;
     UPROPERTY() TObjectPtr<UMaterialInstanceDynamic> Water;
+    UPROPERTY() TObjectPtr<UTexture2D> Projector;
+    Sea::V LastAim, LastLamp;
+    void UpdateProjector();
     Sea::Dive Dive;
     bool bHideUI=false;
     bool bMute=false;
@@ -47,5 +51,7 @@ private:
     float Rotor=0;
     double LastTime=0;
     void Present();
+    bool bGallery=false, bFilm=false;
+    void CaptureGallery();
     void Sample();
 };

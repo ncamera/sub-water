@@ -11,4 +11,6 @@ inline const V Spire(58,15,5);
 float Bed(float x, float y);
 void BuildReef(Mesh& m);
 V ResolveReef(V position, float radius);
+// Distance to the first reef surface along a unit vector. Returns maxDistance on a miss.
+float Occlusion(V p, V aim, float maxDistance);
 }

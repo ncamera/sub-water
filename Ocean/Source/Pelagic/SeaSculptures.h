@@ -4,7 +4,6 @@
 
 namespace Sea
 {
-    // Local meters. The survey boat travels along +X and the ray along +Y.
+    // Local meters. The survey boat travels along +X.
     void BuildSub(Mesh& m);
-    void BuildRay(Mesh& m);
 }

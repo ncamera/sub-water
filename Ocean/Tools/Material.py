@@ -7,6 +7,8 @@ editor = ue.EditorAssetLibrary
 graph = ue.MaterialEditingLibrary
 path = "/Game/Generated/M_Pelagic"
 source = (Path(ue.Paths.project_dir()) / "Shaders" / "Water.ush").read_text(encoding="utf-8")
+for shader in ("Fauna.ush", "School.ush"):
+    source = source.replace(f'#include "../Shaders/{shader}"', (Path(ue.Paths.project_dir()) / "Shaders" / shader).read_text(encoding="utf-8"))
 if editor.does_asset_exist(path):
     material = editor.load_asset(path)
     graph.delete_all_material_expressions(material)
@@ -44,17 +46,24 @@ state = node(ue.MaterialExpressionVectorParameter, -1050, 0, parameter_name="Oce
 surface = node(ue.MaterialExpressionTextureCoordinate, -1050, 220, coordinate_index=0)
 params = {name: node(ue.MaterialExpressionVectorParameter, -1050, 1300 + 240*i, parameter_name=name)
           for i, name in enumerate(("HullPoint", "Heading", "PulseOrigin", "Controls", "Optics", "Signal"))}
-custom({
+vertex_inputs = {
     "Starboard": node(ue.MaterialExpressionVectorParameter, -1450, -900, parameter_name="Starboard"),
     "ClockData": state, "Controls": params["Controls"], "Heading": params["Heading"], "Optics": params["Optics"],
     "SurfaceInfo": surface,
     "LocalXY": node(ue.MaterialExpressionTextureCoordinate, -1050, -300, coordinate_index=1),
-    "LocalZ": node(ue.MaterialExpressionTextureCoordinate, -1050, -500, coordinate_index=2)
-}, "return 100*water.Drift(float3(LocalXY, LocalZ.x), SurfaceInfo.y, ClockData.x, LocalZ.y, Controls.z, Heading.xyz, Starboard.xyz, Optics.z);",
+    "LocalZ": node(ue.MaterialExpressionTextureCoordinate, -1050, -500, coordinate_index=2),
+    "HullPoint": params["HullPoint"]
+}
+custom(vertex_inputs, "return 100*water.Drift(float3(LocalXY, LocalZ.x), SurfaceInfo.y, ClockData.x, LocalZ.y, Controls.z, Heading.xyz, Starboard.xyz, Optics.z, HullPoint.xyz);",
        -600, ue.MaterialProperty.MP_WORLD_POSITION_OFFSET)
 inputs = {
     "ClockData": state,
     "SurfaceInfo": surface,
+    "PositionXY": vertex_inputs["LocalXY"],
+    "PositionZ": vertex_inputs["LocalZ"],
+    "Ambient": node(ue.MaterialExpressionTextureCoordinate, -1250, 1120, coordinate_index=3),
+    "Projector": node(ue.MaterialExpressionTextureObjectParameter, -1450, 1560,
+                      parameter_name="Projector", texture=ue.load_asset("/Engine/EngineResources/DefaultTexture")),
     "Paint": node(ue.MaterialExpressionVertexColor, -1050, 450),
     "WorldP": node(ue.MaterialExpressionWorldPosition, -1050, 700),
     "EyeP": node(ue.MaterialExpressionCameraPositionWS, -1050, 900),
@@ -62,9 +71,27 @@ inputs = {
 }
 inputs.update(params)
 custom(inputs, """
+float3 offset=WorldP.xyz*.01-HullPoint.xyz;
+float3 right=normalize(cross(float3(0,0,1),Heading.xyz));
+float3 up=cross(Heading.xyz,right);
+float z=dot(offset,Heading.xyz);
+float2 uv=float2(dot(offset,right),dot(offset,up))/(1.2*max(.05,z))+.5;
+float visible=1;
+if(Controls.x>0 && z>0 && z<32 && all(uv>0) && all(uv<1))
+{
+    float d=length(offset);
+    float sum=0;
+    [unroll] for(int j=0;j<4;++j)
+    {
+        float2 du=float2(j%2,j/2)-.5;
+        float test=Texture2DSampleLevel(Projector,ProjectorSampler,saturate(uv+du/46.),0).r*32.;
+        sum+=smoothstep(d-.68,d-.04,test);
+    }
+    visible=.25*sum;
+}
 return water.Shade(WorldP.xyz*.01, EyeP.xyz*.01, Facing.xyz, Paint.rgb, SurfaceInfo,
     float4(ClockData.xyz,0), float4(HullPoint.xyz,Controls.x), float4(Heading.xyz,0),
-    float4(PulseOrigin.xyz,Controls.y), Optics.xyz, Signal.xyz);
+    float4(PulseOrigin.xyz,Controls.y), Optics.xyz, Signal.xyz, Ambient.xy, visible, float3(PositionXY.xy,PositionZ.x));
 """, 250, ue.MaterialProperty.MP_EMISSIVE_COLOR)
 # The game compiles this graph with the target RHI when the scene loads.
 if not editor.save_loaded_asset(material, False):

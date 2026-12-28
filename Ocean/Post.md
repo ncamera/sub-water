@@ -1,7 +1,12 @@
-# Draft post
+# Pelagic · The Glass Choir
 
-At 84 metres, an old brass observatory answers your sonar. Follow a star ray through the kelp, tune the lights, and record three signals before the water goes quiet again.
+At 84 metres, a brass dial hangs between two cliffs. Look up. Something with the same markings is swimming overhead.
 
-A first playable dive from Pelagic, built in Unreal Engine 5.9.
+Take Gannet No. 7 through a garden of white sponges, past a school of striped cuttlefish and up to a harp strung with blue light. Three instruments are waiting for a sonar pulse.
 
-![The Orrery in Sunwell](Study/Sunwell.png)
+![Gannet No. 7 and the leviathan above the Orrery](Study/Moonwake.png)
+
+This is a playable Windows prototype built in Unreal Engine 5.9. Try the same dive in three kinds of light. Press **1** for Moonwake, **2** for Cinnabar or **3** for Noctiluca.
+
+![Cinnabar over the mineral chimneys](Study/Cinnabar.png)
+![Noctiluca at Tide Spire](Study/Noctiluca.png)

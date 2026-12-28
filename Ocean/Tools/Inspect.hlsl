@@ -15,11 +15,11 @@ struct Sample
     nointerpolation float part : TEXCOORD4;
 };
 
-Sample VS(float3 p : POSITION, float3 n : NORMAL, uint rgb : COLOR, float3 info : TEXCOORD)
+Sample VS(float3 p : POSITION, float3 n : NORMAL, uint rgb : COLOR, float3 info : TEXCOORD, float3 pivot : TEXCOORD1)
 {
     Sample o;
-    PelagicWater water;
-    p += water.Drift(p, info.z, State.x, info.y, State.x, Aim.xyz, float3(0,1,0), 0);
+    PelagicWater water=(PelagicWater)0;
+    p += water.Drift(pivot, info.z, State.x, info.y, State.x, Aim.xyz, float3(0,1,0), 0, Hull.xyz);
     if (info.z == 3) p += RayCenter.xyz;
     if (info.z == 1) p += Hull.xyz;
     float3 d = p - Eye.xyz;
@@ -35,9 +35,9 @@ Sample VS(float3 p : POSITION, float3 n : NORMAL, uint rgb : COLOR, float3 info 
 
 float4 PS(Sample s) : SV_TARGET
 {
-    PelagicWater water;
+    PelagicWater water=(PelagicWater)0;
     float3 x = water.Shade(s.world, Eye.xyz, s.normal, s.color, float2(s.glow,s.part),
-        State, Hull, Aim, float4(0,0,0,100), float3(1,2,0), float3(29,5,0));
+        State, Hull, Aim, float4(0,0,0,100), float3(1,2,0), float3(29,5,0), float2(1,1), 1, s.world);
     float3 mapped = saturate(x * (2.51*x + .03) / (x * (2.43*x + .59) + .14));
     return float4(pow(mapped, 1./2.2), 1);
 }

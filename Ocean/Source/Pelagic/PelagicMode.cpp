@@ -1,5 +1,8 @@
 #include "PelagicMode.h"
 #include "AudioDevice.h"
+#include "Engine/Texture2D.h"
+#include "Async/ParallelFor.h"
+#include "RHI.h"
 #include "ISubmixBufferListener.h"
 #include "Camera/CameraComponent.h"
 #include <atomic>
@@ -44,8 +47,37 @@ void Upload(UProceduralMeshComponent& Component,int32 Id)
     Sea::Mesh Mesh;
     Sea::BuildPart(Mesh,Id);
     TArray<FVector> Points,Normals;
-    TArray<FVector2D> Surface,LocalXY,LocalZ;
+    TArray<FVector2D> Surface,LocalXY,LocalZ,Light;
+    const int32 Count=int32(Mesh.vertices.size());
+    Light.Init(FVector2D(1,1),Count);
+    Points.Reserve(Count);
+    Normals.Reserve(Count);
+    Surface.Reserve(Count);
+    LocalXY.Reserve(Count);
+    LocalZ.Reserve(Count);
+    if(Id==Sea::ReefBody)
+    {
+        const double Start=FPlatformTime::Seconds();
+        // Cast three short hemisphere rays for creases and one toward the flooded roof.
+        ParallelFor((Count+255)/256,[&](int32 Tile){
+            using namespace Sea;
+            const V Sun=Unit({.68f,-.36f,.54f});
+            for(int32 I=Tile*256;I<FMath::Min(Count,(Tile+1)*256);++I)
+            {
+                const auto& Sample=Mesh.vertices[I];
+                const V N=Sample.n, U=Across(N), B=Cross(N,U);
+                const V P=Sample.p+N*.033f;
+                float Exposed=0;
+                for(V Dir:{U,B*.866f-U*.5f,-B*.866f-U*.5f})
+                    Exposed+=Occlusion(P,N*.6f+Dir*.8f,1.8f)/5.4f;
+                const float Day=Occlusion(Sample.p+Sun*.045f,Sun,36.f);
+                Light[I]=FVector2D(.21f+.79f*Exposed,.13f+.87f*FMath::Clamp((Day-32.f)*.25f,0.f,1.f));
+            }
+        });
+        UE_LOG(LogTemp,Display,TEXT("Reef light bake: %d vertices, %.3f seconds"),Count,FPlatformTime::Seconds()-Start);
+    }
     TArray<FColor> Paint;
+    Paint.Reserve(Count);
     TArray<int32> Faces;
     for(const auto& V : Mesh.vertices)
     {
@@ -53,11 +85,12 @@ void Upload(UProceduralMeshComponent& Component,int32 Id)
         Normals.Add(Vector(V.n));
         Paint.Emplace(uint8(V.rgb>>16),uint8(V.rgb>>8),uint8(V.rgb),255);
         Surface.Emplace(V.glow,Id);
-        LocalXY.Emplace(V.p.x,V.p.y);
-        LocalZ.Emplace(V.p.z,V.motion);
+        const Sea::V Center=Mesh.pivots.empty()?V.p:Mesh.pivots[LocalXY.Num()];
+        LocalXY.Emplace(Center.x,Center.y);
+        LocalZ.Emplace(Center.z,V.motion);
     }
     Faces.Append(Mesh.indices.data(),int32(Mesh.indices.size()));
-    Component.CreateMeshSection(0,Points,Faces,Normals,Surface,LocalXY,LocalZ,{},Paint,{},false);
+    Component.CreateMeshSection(0,Points,Faces,Normals,Surface,LocalXY,LocalZ,Light,Paint,{},false);
     Component.SetCollisionEnabled(ECollisionEnabled::NoCollision);
     Component.SetCastShadow(false);
     if(Id>=Sea::Ray) Component.SetBoundsScale(1.6f);
@@ -108,6 +141,12 @@ void ASurveyBoat::BeginPlay()
         Upload(*Part,Id);
         Part->SetMaterial(0,Water);
     }
+    Projector=UTexture2D::CreateTransient(32,32,PF_B8G8R8A8);
+    Projector->SRGB=false;
+    Projector->Filter=TF_Bilinear;
+    Projector->AddressX=Projector->AddressY=TA_Clamp;
+    Projector->UpdateResource();
+    Water->SetTextureParameterValue(TEXT("Projector"),Projector);
     bBenchmark=FParse::Param(FCommandLine::Get(),TEXT("DiveBench"));
     if(bBenchmark)
     {
@@ -115,10 +154,13 @@ void ASurveyBoat::BeginPlay()
         Settings.Detail=FMath::Clamp(Settings.Detail,0,2);
         UE_LOG(LogTemp,Display,TEXT("Pelagic benchmark water detail %d"),Settings.Detail);
     }
+    bFilm=FParse::Param(FCommandLine::Get(),TEXT("DiveFilm"));
+    bGallery=FParse::Param(FCommandLine::Get(),TEXT("DiveGallery"));
     bChecking=FParse::Param(FCommandLine::Get(),TEXT("DiveCheck"));
     bMute=bHideUI=bBenchmark && !FParse::Param(FCommandLine::Get(),TEXT("DiveInstruments"));
     // A saved mute or zero gain must be in force before the first sound is started.
     if(bBenchmark) Present();
+    if(bGallery) LastTime=FPlatformTime::Seconds();
     UE_LOG(LogTemp,Display,TEXT("Pelagic scene ready"));
 }
 
@@ -133,6 +175,7 @@ void ASurveyBoat::Tick(float DeltaSeconds)
         Sample();
         return;
     }
+    if(bGallery) { CaptureGallery(); return; }
     if(!PC->PlayerInput) return;
     if(!bInputReady)
     {
@@ -147,7 +190,7 @@ void ASurveyBoat::Tick(float DeltaSeconds)
                 Audio->RegisterSubmixBufferListener(Meter.ToSharedRef(),Audio->GetMainSubmixObject());
             }
         }
-        PC->SetInputMode(FInputModeGameOnly());
+        if(!FParse::Param(FCommandLine::Get(),TEXT("RenderOffscreen"))) PC->SetInputMode(FInputModeGameOnly());
         // Isolate synthetic controller events from live desktop motion during automation.
         if(bChecking) GetWorld()->GetGameViewport()->SetIgnoreInput(true);
         PC->bShowMouseCursor=false;
@@ -196,8 +239,32 @@ void ASurveyBoat::Tick(float DeltaSeconds)
     Present();
 }
 
+void ASurveyBoat::UpdateProjector()
+{
+    using namespace Sea;
+    const V F=Dive.Forward(), P=Dive.sub;
+    if(!Dive.lamp || (Length(LastAim-F)<.015f && Length(LastLamp-P)<.11f)) return;
+    LastAim=F; LastLamp=P;
+    const V Side=Unit(Cross({0,0,1},F)), Up=Cross(F,Side);
+    constexpr int N=32;
+    auto* Pixels=new uint8[N*N*4];
+    ParallelFor(N,[&](int Row){
+        for(int X=0;X<N;++X)
+        {
+            V Direction=Unit(F+Side*(((X+.5f)/N-.5f)*1.2f)+Up*(((Row+.5f)/N-.5f)*1.2f));
+            float Distance=Occlusion(P,Direction,32.f);
+            uint8 Value=uint8(FMath::Clamp(Distance*(255.f/32.f)+.5f,0.f,255.f));
+            for(int C=0;C<4;++C) Pixels[(Row*N+X)*4+C]=Value;
+        }
+    });
+    auto* Region=new FUpdateTextureRegion2D(0,0,0,0,N,N);
+    Projector->UpdateTextureRegions(0,1,Region,N*4,4,Pixels,
+        [](uint8* Data,const FUpdateTextureRegion2D* Area){delete[] Data;delete Area;});
+}
+
 void ASurveyBoat::Present()
 {
+    UpdateProjector();
     Camera->FieldOfView=Settings.Fov;
     Camera->PostProcessSettings.BloomIntensity=Settings.Bloom;
     Camera->PostProcessSettings.VignetteIntensity=Settings.Vignette;
@@ -226,6 +293,58 @@ void ASurveyBoat::Present()
     }
 }
 
+// Authored scouting poses share the gameplay lens and animation. The first three
+// reproduce the start, the remainder inspect separate habitats from water level.
+void ASurveyBoat::CaptureGallery()
+{
+    using Sea::V;
+    struct Shot { V Eye, Focus; int Station, Look; float Seconds; };
+    static const Shot Plates[] = {
+        {{-10.5f,0,2.6f},{22,0,1.65f},0,0,2},
+        {{-10.5f,0,2.6f},{22,0,1.65f},0,1,2},
+        {{-10.5f,0,2.6f},{22,0,1.65f},0,2,2},
+        {{5,2,3},{17,-4,10},0,0,7.5167f},
+        {{34,-6,4},{46,-9,3.7f},1,1,9},
+        {{47,4,7},{54,18,10.4f},2,2,15},
+        {{30.49f,-2.06f,-2.56f},{49,-9,4},1,1,21},
+        {{49.84f,-5.39f,-.76f},{58,15,6},2,2,23},
+        {{8.48f,-3.21f,-1.82f},{29,5,2},0,0,3}
+    };
+    constexpr int Cuts[]={0,3,8,4,6,5,7};
+    const int Cycle=bFilm?120:85;
+    const int Id=Frame/Cycle;
+    if(Id>=(bFilm?int(UE_ARRAY_COUNT(Cuts)):int(UE_ARRAY_COUNT(Plates)))) {FPlatformMisc::RequestExit(false); return;}
+    const int N=bFilm?Cuts[Id]:Id, Phase=Frame%Cycle;
+    const Shot& ShotData=Plates[N];
+    Dive.style=ShotData.Look;
+    Dive.station=ShotData.Station;
+    Dive.beacon=Dive.station==1 ? Sea::Meridian : (Dive.station==2 ? Sea::Spire : Sea::Lens);
+    const float Tween=bFilm?FMath::Clamp((Phase-24)/95.f,0.f,1.f):.5f;
+    Dive.age=ShotData.Seconds+(bFilm?4*(Tween-.5f):float(Phase-70)/60);
+    Rotor=Dive.age*2;
+    Dive.sub={};
+    Dive.yaw=Dive.pitch=0;
+    if(N==6) {Dive.sub={41,-6,-1};Dive.yaw=-.358771f;Dive.pitch=.380675f;}
+    if(N==7) {Dive.sub={54,5,1};Dive.yaw=1.19029f;Dive.pitch=.398603f;}
+    if(N==8) {Dive.sub={19,1,-2};Dive.yaw=.380506f;Dive.pitch=.226604f;}
+    const V face=Sea::Unit(ShotData.Focus-ShotData.Eye);
+    const V side=Sea::Unit(Sea::Cross({0,0,1},face));
+    const float drift=Tween-.5f;
+    Dive.camera=ShotData.Eye+side*(drift*(N==3?3.f:1.25f))+face*(drift*1.7f);
+    const V Sight=Sea::Unit(ShotData.Focus-Dive.camera);
+    bHideUI=bMute=true;
+    Present();
+    Camera->SetWorldLocationAndRotation(Cm(Dive.camera),Vector(Sight).Rotation());
+    // Allow cold editor shader jobs to complete before taking the first plate.
+    if(Frame==0 && FPlatformTime::Seconds()-LastTime<2.8) return;
+    if((!bFilm && Phase==70) || (bFilm && Phase>=24))
+    {
+        const FString Name=bFilm?FString::Printf(TEXT("Reel/Shot%04d.png"),Id*96+Phase-24):FString::Printf(TEXT("Plate%d.png"),Id);
+        FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/Name,false,false);
+    }
+    ++Frame;
+}
+
 void ASurveyBoat::Sample()
 {
     constexpr int32 Warmup=180, Count=600, Cycle=Warmup+Count;
@@ -248,7 +367,7 @@ void ASurveyBoat::Sample()
     const FString Prefix=bHideUI ? TEXT("Style") : TEXT("Dive");
     if(Phase==80)
     {
-        FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/FString::Printf(TEXT("%s%d.png"),*Prefix,Dive.style),true,false);
+        FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/FString::Printf(TEXT("%s%d.png"),*Prefix,Dive.style),false,false);
     }
     if(Phase>=Warmup) Samples.Add((Now-LastTime)*1000.);
     LastTime=Now;
@@ -348,7 +467,7 @@ void ASurveyBoat::CheckInput(APlayerController* PC)
         if(Frame==145+120*I)
         {
             if(!Settings.Open || Settings.Tab!=I || Sea::Length(Dive.sub)>.01f) Fail(TEXT("menu input or input leak"));
-            FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/FString::Printf(TEXT("Panel%d.png"),I),true,false);
+            FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/FString::Printf(TEXT("Panel%d.png"),I),false,false);
         }
         if(I<5 && Frame==160+120*I) Press(EKeys::Tab,true);
         if(I<5 && Frame==161+120*I) Press(EKeys::Tab,false);

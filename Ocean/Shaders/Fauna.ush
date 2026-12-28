@@ -1,0 +1,33 @@
+    float3 FaunaDrift(float3 p, float part, float t, float motion, float calm)
+    {
+        float strength = 1 - .86 * calm;
+        if (part == 3)
+        {
+            // Tail beat runs from the arch into the flukes. Each foil lags at
+            // its trailing edge, with a second, faster wave along the fringe.
+            float fluke = smoothstep(3,7.2,-p.y);
+            float foil = smoothstep(1.44,4.8,abs(p.x))*(1-smoothstep(5,7.2,-p.y));
+            float beat = t*1.43+p.y*.53;
+            float crest = t*1.09+p.y*.34-foil*1.65;
+            return strength*float3(.24*fluke*sin(beat)+.08*foil*cos(crest),
+                .14*foil*sin(crest),
+                .67*fluke*cos(beat)+.81*foil*sin(crest)+.11*sin(beat*.57)
+                +.14*foil*sin(beat*1.72));
+        }
+
+        float phase = floor(abs(motion))*2.41;
+        float tip = frac(abs(motion));
+        if (motion > 0)
+        {
+            float pulse = t*1.32+phase;
+            float ribbon = t*1.77-10*tip+phase;
+            return strength*float3(.16*sin(.58*t+phase)+.41*tip*sin(ribbon),
+                .14*cos(pulse*.5)+.34*tip*cos(ribbon),
+                .31*sin(pulse)+.06*cos(2*pulse)+.05*sin(2*p.z-pulse));
+        }
+
+        float jet = 1.78*t+phase;
+        return strength*float3(.11*cos(jet)+.17*tip*sin(3*jet-10*tip),
+            .3*sin(jet)+.05*sin(2*jet),
+            .11*sin(.58*jet)+.049*sin(9*p.y-3*jet)+.15*tip*cos(3*jet-10*tip));
+    }

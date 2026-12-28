@@ -1,17 +1,17 @@
 param(
-    [ValidateSet("prepare","build","material","play","bench","test","inspect","editor","package","check")]
+    [ValidateSet("prepare","build","material","play","bench","test","inspect","editor","package","check","gallery")]
     [string]$Action = "play",
     [string]$Engine = $env:UE_ROOT,
     [int]$Width = 2560, [int]$Height = 1440,
     [int]$X = 0, [int]$Y = 0,
-    [switch]$WithHUD, [switch]$Packaged,
+    [switch]$Film, [switch]$Visible, [switch]$WithHUD, [switch]$Packaged,
     [ValidateRange(0,2)][int]$WaterDetail = 2,
     [ValidateRange(50,100)][int]$RenderScale = 100
 )
 $ErrorActionPreference = "Stop"
 if ($Action -eq "test") { & "$PSScriptRoot/Tools/TestDive.ps1"; return }
 if ($Action -eq "inspect") { & "$PSScriptRoot/Tools/Inspect.ps1" -Width $Width -Height $Height; return }
-if ($Packaged -and $Action -notin "play","bench","check") {throw "Use -Packaged with play, bench or check."}
+if ($Packaged -and $Action -notin "play","bench","check","gallery") {throw "Use -Packaged with play, bench, check or gallery."}
 if (!$Engine -and !$Packaged) {
     $manifest = "$env:ProgramData/Epic/UnrealEngineLauncher/LauncherInstalled.dat"
     if (Test-Path $manifest) {
@@ -81,10 +81,40 @@ if ($Action -eq "play") {
     Start-Process $editor -ArgumentList $options
     return
 }
+# Keep automated game runs off the desktop unless explicitly requested.
+$launch = @{FilePath=$editor;PassThru=$true;Wait=$true}
+if (!$Visible) {
+    $options += @('-RenderOffscreen','-NoSplash','-NoLoadingScreen','-NoCrashDialog','-NoScreenMessages','-NoPause')
+    $launch.WindowStyle = 'Hidden'
+}
+if ($Action -eq "gallery") {
+    $start=Get-Date
+    if ($Film) {
+        $options += '-DiveFilm'
+        New-Item -Path "$saved/Reel" -ItemType Directory -Force | Out-Null
+    }
+    $options += @('-DiveGallery','-nosound','-unattended','-NoVSync','-NoScreenMessages','-ExecCmds="t.MaxFPS 0,r.ScreenPercentage 100"')
+    $process=Start-Process @launch -ArgumentList $options
+    if ($process.ExitCode) { throw "Gallery failed with $($process.ExitCode)" }
+    if ($Film) {
+        foreach ($i in 0..671) {
+            $frame=Get-Item ("$saved/Reel/Shot{0:0000}.png" -f $i)
+            if ($frame.LastWriteTime -lt $start -or $frame.Length -lt 1024) {throw "Missing film frame $i"}
+        }
+        "Captured 672 frames under $saved/Reel"
+        return
+    }
+    foreach ($i in 0..8) {
+        $shot=Get-Item "$saved/Plate$i.png"
+        if ($shot.LastWriteTime -lt $start -or $shot.Length -lt 1024) {throw "Missing plate $i"}
+    }
+    "Captured nine views under $saved"
+    return
+}
 if ($Action -eq "check") {
     $start = Get-Date
     $options += @("-DiveCheck",'-ini:Engine:[Audio]:UnfocusedVolumeMultiplier=1.0',"-unattended","-NoVSync","-NoScreenMessages","-NoPause")
-    $process = Start-Process -FilePath $editor -ArgumentList $options -PassThru -Wait
+    $process = Start-Process @launch -ArgumentList $options
     $log = "$saved/Logs/Pelagic.log"
     if ($process.ExitCode -or !(Select-String -LiteralPath $log -SimpleMatch 'DiveCheck passed' -Quiet)) {
         throw "Input or menu check failed. See $log."
@@ -100,7 +130,7 @@ $options += @("-DiveBench","-WaterDetail=$WaterDetail","-unattended","-NoVSync",
 if ($WithHUD) { $options += @('-DiveInstruments','-ini:Engine:[Audio]:UnfocusedVolumeMultiplier=1.0'); $prefix = 'Dive' }
 else { $options += '-nosound'; $prefix = 'Style' }
 $start = Get-Date
-$process = Start-Process -FilePath $editor -ArgumentList $options -PassThru -Wait
+$process = Start-Process @launch -ArgumentList $options
 if ($process.ExitCode) {throw "Unreal benchmark failed with $($process.ExitCode)"}
 foreach ($index in 0..2) {
     $file = Get-Item "$saved/$prefix$index.csv"

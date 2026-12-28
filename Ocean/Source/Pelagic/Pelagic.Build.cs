@@ -7,7 +7,7 @@ public class Pelagic : ModuleRules
         PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
         bUseUnity = false;
         PublicDependencyModuleNames.AddRange(new[] {
-            "Core", "CoreUObject", "Engine", "InputCore", "ProceduralMeshComponent", "SlateCore"
+            "Core", "CoreUObject", "Engine", "InputCore", "ProceduralMeshComponent", "SlateCore", "RHI", "RenderCore"
         });
     }
 }

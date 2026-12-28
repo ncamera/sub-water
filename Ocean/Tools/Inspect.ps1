@@ -14,7 +14,7 @@ $envScript = Join-Path $vs 'VC/Auxiliary/Build/vcvars64.bat'
 New-Item -ItemType Directory -Force -Path $out | Out-Null
 Push-Location $out
 try {
-    $files = @('Dive.cpp','SeaMesh.cpp','SeaSculptures.cpp','Reef.cpp') | ForEach-Object { '"{0}\{1}"' -f $src, $_ }
+    $files = @('Dive.cpp','SeaMesh.cpp','SeaSculptures.cpp','Bestiary.cpp','Reef.cpp') | ForEach-Object { '"{0}\{1}"' -f $src, $_ }
     $build = 'call "{0}" && cl /nologo /O2 /W4 /EHsc /std:c++17 /I"{1}" "{2}\Inspect.cpp" {3} /link d3d11.lib dxgi.lib d3dcompiler.lib windowscodecs.lib ole32.lib' -f $envScript, $src, $PSScriptRoot, ($files -join ' ')
     & cmd.exe /d /c $build
     if ($LASTEXITCODE) { throw "Inspection build failed ($LASTEXITCODE)" }

@@ -1,21 +1,51 @@
 #include "ShipSettings.h"
 
+#include "Application/SlateApplicationBase.h"
 #include "CanvasItem.h"
 #include "Engine/Canvas.h"
 #include "Engine/Font.h"
 #include "Engine/GameViewportClient.h"
 #include "Engine/World.h"
+#include "Fonts/FontMeasure.h"
 #include "GameFramework/GameUserSettings.h"
 #include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
 #include "Kismet/KismetSystemLibrary.h"
 #include "Misc/App.h"
+#include "Misc/CommandLine.h"
 #include "Misc/ConfigCacheIni.h"
+#include "Misc/Parse.h"
+#include "Rendering/SlateRenderer.h"
 #include "UnrealClient.h"
+
+FString ShipType::KeyName(const FKey& Key,bool Long)
+{
+    if(!Long)
+    {
+        if(Key==EKeys::MiddleMouseButton) return TEXT("MMB");
+        if(Key==EKeys::ThumbMouseButton) return TEXT("Mouse 4");
+        if(Key==EKeys::ThumbMouseButton2) return TEXT("Mouse 5");
+    }
+    const FString Name=Key.GetDisplayName(Long).ToString();
+    return Name.IsEmpty() ? Key.GetFName().ToString() : Name;
+}
+
+void ShipType::Fit(FSlateFontInfo& Type,const FString& Text,float Width)
+{
+    // Slate uses proportional advances, so character counts penalize short key names.
+    auto Measure=FSlateApplicationBase::Get().GetRenderer()->GetFontMeasureService();
+    const float Extent=Measure->Measure(FStringView(Text),Type).X;
+    if(Extent>Width) Type.Size*=Width/Extent*.96f;
+}
 
 namespace
 {
 using V=FShipValues;
+bool IsOffscreenRun()
+{
+    static const bool Offscreen=FParse::Param(FCommandLine::Get(),TEXT("RenderOffscreen"));
+    return Offscreen;
+}
 constexpr auto Section=TEXT("Pelagic.Instruments");
 constexpr int Visible=7, Bindings=3;
 constexpr float RowTop=160, RowHeight=54, Rail=693, Travel=256;
@@ -53,7 +83,7 @@ struct Option
     FString Value(const V& State) const
     {
         if(Switch) return State.*Switch ? TEXT("On") : TEXT("Off");
-        if(Binding) return (State.*Binding).GetDisplayName().ToString();
+        if(Binding) return ShipType::KeyName(State.*Binding,true);
         if(Choice) return Names[State.*Choice];
         if(Slider)
         {
@@ -125,9 +155,9 @@ const TArray<Option>& Page(int Index)
             KEY_ROW(Reset,"Restart dive","Return the vessel to the start of the dive."),
             KEY_ROW(HideHUD,"Instruments","Hide or show the dive instruments."),
             KEY_ROW(MuteKey,"Mute","Silence all audio or restore the mix."),
-            KEY_ROW(Style1,"Sunwell","Switch to Sunwell lighting."),
-            KEY_ROW(Style2,"Verdigris","Switch to Verdigris lighting."),
-            KEY_ROW(Style3,"Midnight","Switch to Midnight lighting.")
+            KEY_ROW(Style1,"Moonwake","Switch to Moonwake lighting."),
+            KEY_ROW(Style2,"Cinnabar","Switch to Cinnabar lighting."),
+            KEY_ROW(Style3,"Noctiluca","Switch to Noctiluca lighting.")
         },{
             SWITCH_ROW(Mute,"Mute all","Silence the entire mix while preserving individual channel levels."),
             DIAL(Master,"Master","Set the overall sound level.",0,1,.05f),
@@ -268,6 +298,7 @@ void FShipSettings::Show(APlayerController* PC)
     ChangeTab(Tab);
     Dialog=EDialog::None;
     Feedback=0;
+    if(IsOffscreenRun()) return;
     PC->SetInputMode(FInputModeGameAndUI().SetHideCursorDuringCapture(false)
                           .SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
     PC->bShowMouseCursor=true;
@@ -280,6 +311,7 @@ void FShipSettings::Close(APlayerController* PC)
 {
     static_cast<V&>(*this)=Saved;
     Open=Drag=PreviewSignal=false;
+    if(IsOffscreenRun()) return;
     PC->bShowMouseCursor=false;
     PC->SetInputMode(FInputModeGameOnly());
 }
@@ -483,7 +515,7 @@ void FShipSettings::Tick(APlayerController* PC,float Dt)
     Focus=ReducedMotion ? Row-First : FMath::FInterpTo(Focus,float(Row-First),Dt,19.f);
 
     float X,Y;
-    const bool HasMouse=PC->GetMousePosition(X,Y);
+    const bool HasMouse=!IsOffscreenRun() && PC->GetMousePosition(X,Y);
     X=HasMouse ? (X-OriginX)/Scale : -1;
     Y=HasMouse ? (Y-OriginY)/Scale : -1;
     const bool Moving=HasMouse && MouseX>=0 && MouseY>=0 && FMath::Abs(MouseX-X)+FMath::Abs(MouseY-Y)>.5f;
@@ -584,6 +616,9 @@ bool FShipSettings::SmokeTest()
         Test.Reverse=EKeys::S;
     }
     if(!Bindable(EKeys::MiddleMouseButton)) return false;
+    for(const FKey& Key:{EKeys::MiddleMouseButton,EKeys::ThumbMouseButton,EKeys::ThumbMouseButton2})
+        if(ShipType::KeyName(Key).IsEmpty() || ShipType::KeyName(Key,true).IsEmpty()) return false;
+    if(ShipType::KeyName(EKeys::ThumbMouseButton)==ShipType::KeyName(EKeys::ThumbMouseButton2)) return false;
     Test.Rebind(EKeys::S);
     if(Test.Dialog!=EDialog::SwapKeys || Test.Dirty()) return false;
     Test.Answer(nullptr,true);
@@ -626,10 +661,13 @@ void FShipSettings::Draw(UCanvas* Canvas,UFont* Font)
     OriginX=(W-1200*Scale)/2;
     OriginY=(H-704*Scale)/2;
     auto Point=[&](float X,float Y){return FVector2D(OriginX+X*Scale,OriginY+Y*Scale);};
-    const FLinearColor Ink(.002f,.011f,.022f),Panel(.008f,.035f,.048f),Active(.016f,.093f,.104f);
-    const FLinearColor Mint(.28f,.93f,.77f),Gold(.95f,.63f,.24f),Cream(1,.91f,.73f);
-    const FLinearColor Dim=HighContrast ? Cream : FLinearColor(.43f,.61f,.60f);
-    const FLinearColor Edge=HighContrast ? Dim : FLinearColor(.065f,.17f,.18f);
+    const FLinearColor Ink(.004f,.022f,.035f),Cloth(.009f,.058f,.069f);
+    const FLinearColor Paper=HighContrast ? FLinearColor::White : FLinearColor(.91f,.81f,.61f);
+    const FLinearColor Foil(1,.61f,.26f),Ivory(1,.89f,.69f);
+    const FLinearColor Copper=HighContrast ? FLinearColor(.24f,.02f,.004f) : FLinearColor(.38f,.064f,.016f);
+    const FLinearColor Print=HighContrast ? FLinearColor::Black : FLinearColor(.012f,.063f,.073f);
+    const FLinearColor Rule=HighContrast ? Print : FLinearColor(.48f,.396f,.25f);
+    const FLinearColor Dim=HighContrast ? Print : FLinearColor(.114f,.149f,.129f);
     auto Line=[&](float X,float Y,float A,float B,FLinearColor Color,float Thickness=1)
     {
         Canvas->K2_DrawLine(Point(X,Y),Point(A,B),FMath::Max(1.f,Thickness*Scale),Color);
@@ -640,120 +678,168 @@ void FShipSettings::Draw(UCanvas* Canvas,UFont* Font)
         Tile.BlendMode=SE_BLEND_Translucent;
         Canvas->DrawItem(Tile);
     };
-    auto Label=[&](float X,float Y,const FString& Text,float Size,FLinearColor Color,bool Center=false)
+    auto Label=[&](float X,float Y,const FString& Text,float Size,FLinearColor Color,bool Center=false,FName Face=NAME_None,float Width=0)
     {
-        FSlateFontInfo Type(Font,FMath::Max(8.f,Size*Scale));
+        FSlateFontInfo Type(Font,FMath::Max(8.f,Size*Scale),Face);
+        if(Width>0) ShipType::Fit(Type,Text,Width*Scale);
         FCanvasTextItem Item(Point(X,Y),FText::FromString(Text),Type,Color);
         Item.bCentreX=Center;
         Item.bCentreY=true;
         Canvas->DrawItem(Item);
     };
-    auto Button=[&](FConsoleRect R,const TCHAR* Name,bool Primary=false)
+    auto Diamond=[&](float X,float Y,float R,FLinearColor Color)
     {
-        bool Hot=R.Hit(MouseX,MouseY);
-        Box(R,Primary ? (Hot ? Cream : Mint) : (Hot ? Active : Panel));
-        Line(R.X,R.Y,R.X+R.W,R.Y,Hot ? Gold : Primary ? Mint : Edge);
-        Label(R.X+R.W/2,R.Y+R.H/2,Name,16,Primary ? Ink : Cream,true);
-    };
-    auto Shade=[&](float Opacity){ Box({-OriginX/Scale,-OriginY/Scale,W/Scale,H/Scale},Ink.CopyWithNewOpacity(Opacity)); };
-    Shade(.56f);
-    Box({0,0,1200,704},Ink.CopyWithNewOpacity(HighContrast ? 1.f : .946f));
-    Box({0,0,292,704},Panel.CopyWithNewOpacity(.60f));
-    Line(0,0,1200,0,Gold,2);
-    Line(0,704,1200,704,Edge);
-    Line(292,0,292,704,Edge);
-    Line(32,134,260,134,Edge);
-    Line(324,134,1164,134,Edge);
-    Line(32,599,1164,599,Edge);
-
-    // Inclined armillary, nodal marks and a sweeping gold transit.
-    auto Orbit=[&](float A,float B,float Angle,FLinearColor Color)
-    {
-        float C=FMath::Cos(Angle),S=FMath::Sin(Angle);
-        float U=72+C*A,VY=68+S*A;
-        for(int I=1;I<=64;++I)
+        for(float D:{-1.f,1.f})
         {
-            float T=I*UE_TWO_PI/64, X=A*FMath::Cos(T),Y=B*FMath::Sin(T);
-            float P=72+C*X-S*Y,Q=68+S*X+C*Y;
-            Line(U,VY,P,Q,Color,1.25f);
-            U=P; VY=Q;
+            Line(X,Y-R,X+R*.74f*D,Y,Color,1.5f);
+            Line(X,Y+R,X+R*.74f*D,Y,Color,1.5f);
         }
     };
-    float Phase=ReducedMotion ? 0 : Clock*.17f;
-    Orbit(31,31,0,Mint);
-    Orbit(45,11,-.41f,Gold);
-    Orbit(31,13,Phase+.99f,Edge);
-    Line(72,28,72,108,Edge);
-    Box({69,65,6,6},Cream);
-    Box({69+31*FMath::Cos(Phase),65+31*FMath::Sin(Phase),6,6},Gold);
-    Label(132,54,TEXT("P E L A G I C"),18,Cream);
-    Label(132,83,TEXT("DIVE  PAUSED"),13,Mint);
-    Label(324,41,TEXT("S E T T I N G S"),14,Gold);
-    Label(324,88,Tabs[Tab],36,Cream);
-    Label(1008,59,TEXT("TAB    Change page"),14,Dim);
-    Label(1008,88,Tab==Bindings ? TEXT("Scroll    More keys") : TEXT("Arrows    Adjust"),14,Dim);
+    auto Border=[&](FConsoleRect R,FLinearColor Color)
+    {
+        for(float D:{-1.f,1.f})
+        {
+            const float Y=R.Y+(D>0 ? 0 : R.H),X=R.X+(D>0 ? 0 : R.W);
+            Line(R.X+11,Y,R.X+R.W-11,Y,Color);
+            Line(X,R.Y+11,X,R.Y+R.H-11,Color);
+            for(float Side:{-1.f,1.f})
+            {
+                const float U=R.X+(Side>0 ? 0 : R.W);
+                Line(U+Side*11,Y,U,Y+D*11,Color);
+            }
+        }
+    };
+    auto Button=[&](FConsoleRect R,const TCHAR* Name,bool Primary=false)
+    {
+        const bool Hot=R.Hit(MouseX,MouseY);
+        if(Primary) Box(R,Hot ? Copper : Print);
+        Border({R.X+4,R.Y+4,R.W-8,R.H-8},Primary ? Foil : Hot ? Copper : Rule);
+        Label(R.X+R.W/2,R.Y+R.H/2,Name,16,Primary ? Ivory : Hot ? Copper : Print,true);
+    };
+    auto Shade=[&](float Opacity){ Box({-OriginX/Scale,-OriginY/Scale,W/Scale,H/Scale},Ink.CopyWithNewOpacity(Opacity)); };
 
+    // The edges of the stacked leaves and a shaded binding stay fixed between pages.
+    Shade(.57f);
+    Box({-6,-5,1216,725},Ink);
+    Box({291,0,914,712},Rule);
+    Box({291,0,911,708},Paper);
+    Line(291,705,1202,705,Rule);
+    Box({0,0,292,704},Cloth);
+    Box({292,0,908,704},Paper);
+    for(int I=0;I<18;++I)
+    {
+        const float A=.27f*FMath::Square(1-I/18.f);
+        Box({292+I*2.f,0,2,704},Ink.CopyWithNewOpacity(A));
+        Box({290-I*2.f,0,2,704},Ink.CopyWithNewOpacity(A));
+    }
+    Border({13,13,262,678},Foil);
+    Border({18,18,252,668},FLinearColor(.25f,.26f,.14f));
+    Border({306,13,881,678},Rule);
+
+    Label(144,51,TEXT("S"),26,Foil,true,TEXT("Plate"));
+    Label(144,92,TEXT("The Glass Choir"),26,Ivory,true,TEXT("Title"));
+    Label(144,125,TEXT("D I V E    P A U S E D"),11,Foil,true);
+    Line(38,149,250,149,Foil);
+    const TCHAR* Numerals[]={TEXT("I"),TEXT("II"),TEXT("III"),TEXT("IV"),TEXT("V"),TEXT("VI")};
     for(int I=0;I<TabCount;++I)
     {
-        FConsoleRect R=Category(I);
-        if(Tab==I || R.Hit(MouseX,MouseY)) Box(R,Tab==I ? Active : Panel);
-        if(Tab==I) Box({R.X,R.Y,3,R.H},Mint);
-        Label(51,R.Y+25,FString::Printf(TEXT("%02d"),I+1),14,Tab==I ? Mint : Gold);
-        Label(92,R.Y+25,Tabs[I],19,Tab==I ? Mint : Cream);
+        const FConsoleRect R=Category(I);
+        const float Y=R.Y+R.H/2;
+        const bool Hot=R.Hit(MouseX,MouseY);
+        if(Tab==I || Hot)
+        {
+            Box(R,Foil.CopyWithNewOpacity(Tab==I ? .10f : .05f));
+            Diamond(235,Y,6,Foil);
+        }
+        Label(61,Y,Numerals[I],14,Foil,true,TEXT("Title"));
+        Label(92,Y,Tabs[I],19,Tab==I || Hot ? Foil : Ivory,false,TEXT("Title"));
     }
+    Line(38,513,250,513,Foil);
+    Label(144,555,TEXT("F10    Quit game"),15,Quit.Hit(MouseX,MouseY) ? Foil : Ivory,true);
+    Border(Resume,Foil);
+    Label(144,646,Dirty() ? TEXT("Esc    Discard & resume") : TEXT("Esc    Resume dive"),16,
+          Resume.Hit(MouseX,MouseY) ? Ivory : Foil,true);
+
+    // A copperplate ray and an engraved section number on the flyleaf.
+    const float Lift=ReducedMotion ? 0 : FMath::Square(1-Transition);
+    Label(344,48,FString::Printf(TEXT("S E T T I N G S      /      %02d"),Tab+1),12,Copper);
+    Label(340+22*Lift,96,Tabs[Tab],37,Print,false,TEXT("Title"));
+    Label(755,74+Lift*7,TEXT("R"),78,Print,true,TEXT("Plate"));
+    Label(966,62,TEXT("Tab     Change page"),15,Print);
+    Label(966,93,Tab==Bindings ? TEXT("Scroll     More keys") : TEXT("Arrows     Adjust"),15,Print);
+    Line(326,144,1164,144,Print,1.5f);
+    Line(326,148,1164,148,Rule);
     const auto& Options=Page(Tab);
-    Box({313,RowTop+Focus*RowHeight,851,RowHeight},Active);
-    Box({313,RowTop+Focus*RowHeight,3,RowHeight},Mint);
+    const float YFocus=RowTop+(Focus+.5f)*RowHeight;
+    Box({322,YFocus-25,841,50},Copper.CopyWithNewOpacity(.085f));
+    Diamond(337,YFocus,7,Copper);
     if(Options.Num()>Visible)
     {
-        float Pitch=Visible*RowHeight/Options.Num();
-        Box({1176,RowTop,2,Visible*RowHeight},Edge);
-        Box({1175,RowTop+First*Pitch,4,Visible*Pitch},Gold);
+        const float Pitch=Visible*RowHeight/Options.Num();
+        Box({1173,RowTop,2,Visible*RowHeight},Rule);
+        Box({1172,RowTop+First*Pitch,4,Visible*Pitch},Copper);
     }
     for(int I=First;I<FMath::Min(Options.Num(),First+Visible);++I)
     {
-        const auto& O=Options[I];
-        float Y=RowTop+(I-First+.5f)*RowHeight;
-        bool Locked=Tab==0 && I==1 && Mode==1;
-        FLinearColor Color=Locked ? Dim : I==Row ? Mint : Cream;
-        Line(324,Y+27,1164,Y+27,Edge);
-        Label(340+(ReducedMotion ? 0 : 18*FMath::Square(1-Transition)),Y,O.Label,18,Color);
-        if(O.Different(*this,Saved)) Box({325,Y-2,4,4},Gold);
+        const Option& O=Options[I];
+        const float Y=RowTop+(I-First+.5f)*RowHeight;
+        const bool Locked=Tab==0 && I==1 && Mode==1;
+        const FLinearColor Color=Locked ? Dim : I==Row ? Copper : Print;
+        Line(326,Y+27,1164,Y+27,Rule);
+        Label(358+Lift*(11+(I-First)*3),Y,O.Label,18,Color);
+        if(O.Different(*this,Saved)) Diamond(610,Y,4,Copper);
         float Center=920;
         if(O.Slider)
         {
-            float Position=Rail+Travel*(this->*O.Slider-O.Low)/(O.High-O.Low);
-            Box({Rail,Y-2,Travel,4},Edge);
-            Box({Rail,Y-2,Position-Rail,4},Mint);
-            Box({Position-3,Y-9,6,18},Cream);
+            const float Position=Rail+Travel*(this->*O.Slider-O.Low)/(O.High-O.Low);
+            for(int J=0;J<=20;++J)
+            {
+                const float X=Rail+Travel*J/20;
+                Line(X,Y-3,X,Y-(J%5 ? 6 : 10),X<=Position ? Copper : Dim);
+            }
+            Line(Rail,Y,Rail+Travel,Y,Dim);
+            if(Position>Rail) Line(Rail,Y,Position,Y,Copper,2);
+            Diamond(Position,Y,10,Copper);
             Center=1051;
         }
-        if(O.Binding) Box({811,Y-19,218,38},Panel);
+        if(O.Binding) Border({808,Y-20,224,40},I==Row ? Copper : Rule);
         if(!O.Binding && O.Id && !Locked)
         {
             for(float D:{-1.f,1.f})
             {
-                float X=920+D*211;
-                if(O.Slider && D<0) X=658;
-                Line(X,Y-6,X+6*D,Y,Gold,1.7f);
-                Line(X,Y+6,X+6*D,Y,Gold,1.7f);
+                const float X=O.Slider && D<0 ? 658 : 920+D*211;
+                Line(X,Y-6,X+6*D,Y,Copper,1.7f);
+                Line(X,Y+6,X+6*D,Y,Copper,1.7f);
             }
         }
-        FString Value=O.Value(*this);
-        Label(Center,Y,Value,FMath::Min(17.f,265.f/FMath::Max(1,Value.Len())),Color,true);
+        const FString Value=O.Value(*this);
+        Label(Center,Y,Value,17,Color,true,NAME_None,O.Binding ? 207.f : 0.f);
     }
-    Label(324,565,Options[Row].Help,16,Dim);
-    Button(Quit,TEXT("F10    Quit game"));
-    Button(Resume,Dirty() ? TEXT("Esc    Discard & resume") : TEXT("Esc    Resume dive"));
+    if(Options.Num()<Visible)
+    {
+        // A sonogram in the unruled space. The trace rests when motion is reduced.
+        const float Phase=ReducedMotion ? 0 : Clock*1.2f;
+        for(int I=-74;I<=74;++I)
+        {
+            const float T=I*.17f;
+            const float R=1.3f+23*FMath::Square(FMath::Cos(T*.65f+Phase))*
+                FMath::Abs(FMath::Sin(T*1.7f))*FMath::Exp(-.023f*T*T);
+            Line(744+I*5,488-R,744+I*5,488+R,FMath::Abs(I)<12 ? Copper : Rule);
+        }
+    }
+    Label(344,566,Options[Row].Help,17,Print,false,TEXT("Italic"));
+    Line(326,598,1164,598,Print);
+    Line(326,602,1164,602,Rule);
     Button(DefaultsButton,TEXT("F9    Reset all"));
     Button(ApplyButton,TEXT("F5    Apply"),true);
-    Label(324,646,Feedback>0 ? Notice : Dirty() ? TEXT("Unsaved changes") :
-          Tab==Bindings ? TEXT("Enter    Rebind key") : TEXT("Enter    Select"),16,Dirty() ? Gold : Mint);
+    Label(344,646,Feedback>0 ? Notice : Dirty() ? TEXT("Unsaved changes") :
+          Tab==Bindings ? TEXT("Enter    Rebind key") : TEXT("Enter    Select"),16,Dirty() ? Copper : Print);
     if(Dialog==EDialog::None) return;
 
     Shade(.76f);
-    Box({257,219,686,266},Panel);
-    Line(257,219,943,219,Gold,2);
+    Box({257,219,686,266},Paper);
+    Border({267,229,666,246},Copper);
+    Diamond(600,246,7,Copper);
     FString Title,DetailText;
     const TCHAR* Action=TEXT("Confirm");
     switch(Dialog)
@@ -790,9 +876,9 @@ void FShipSettings::Draw(UCanvas* Canvas,UFont* Font)
         break;
     default: break;
     }
-    Label(600,284,Title,28,Cream,true);
-    Label(600,341,DetailText,17,Dim,true);
-    if(Dialog==EDialog::Listen) Label(600,423,TEXT("Esc    Cancel"),17,Mint,true);
+    Label(600,284,Title,30,Print,true,TEXT("Title"));
+    Label(600,341,DetailText,17,Print,true,TEXT("Italic"));
+    if(Dialog==EDialog::Listen) Label(600,423,TEXT("Esc    Cancel"),17,Copper,true);
     else
     {
         Button(Reject,Dialog==EDialog::Video ? TEXT("Revert") : TEXT("Cancel"),!Accept);

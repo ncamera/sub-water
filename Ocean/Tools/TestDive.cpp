@@ -1,5 +1,6 @@
 #include "Dive.h"
 #include "Reef.h"
+#include "Bestiary.h"
 #include <iostream>
 #include <stdexcept>
 
@@ -301,6 +302,88 @@ void Consistency()
         }
 }
 
+void Separation()
+{
+    CheckAnimals();
+    Dive dive;
+    dive.age=7.5167f;
+    Check(Length(dive.RayCenter()-Lens)>14.f,"former wing and lens intersection");
+    Mesh scene;
+    BuildReef(scene);
+    struct Bay { V low, high; };
+    // Independent of the collision solver. The complete displacement envelopes
+    // must fit between static triangle bounds over the entire swim cycle.
+    const Bay bays[]={
+        {{11.52f,-13.75f,7.33f},{22.48f,5.75f,14.07f}},
+        {{49,10,3},{55,21,14}},{{40,-14,2},{45,-5,7}}
+    };
+    for(const auto& bay:bays)
+    {
+        int overlaps=0;
+        for(size_t i=0;i<scene.indices.size();i+=3)
+        {
+            const auto& a=scene.vertices[scene.indices[i]];
+            const auto& b=scene.vertices[scene.indices[i+1]];
+            const auto& c=scene.vertices[scene.indices[i+2]];
+            const float pad=1.2f*std::max({a.motion,b.motion,c.motion});
+            auto spans=[&](float V::*axis){
+                return std::min({a.p.*axis,b.p.*axis,c.p.*axis})-pad<=bay.high.*axis &&
+                       std::max({a.p.*axis,b.p.*axis,c.p.*axis})+pad>=bay.low.*axis;
+            };
+            if(spans(&V::x)&&spans(&V::y)&&spans(&V::z)) ++overlaps;
+        }
+        std::cout<<"Reef triangles in swim volume x="<<bay.low.x<<": "<<overlaps<<'\n';
+        Check(!overlaps,"solid intrusion into swimming volume");
+    }
+    Check(Occlusion({},Unit(Lens),40)<Length(Lens),"instrument casts a shadow");
+    Check(Occlusion({},{0,0,1},16)>15.99f,"clear vertical projector ray");
+}
+
+namespace Water
+{
+using float3=V;
+using std::floor;
+using std::sin;
+using std::cos;
+using std::min;
+using std::max;
+float length(V a) { return Length(a); }
+#include "../Shaders/School.ush"
+}
+
+void SchoolSweep()
+{
+    Mesh flock;
+    BuildPart(flock,Shoal);
+    const auto& v=flock.vertices;
+    std::cout<<"School population: "<<v.size()/36<<'\n';
+    Check(v.size()>=36*48 && v.size()%36==0 && flock.pivots.size()==v.size(),"school population and pivots");
+    for(size_t i=0;i<v.size();i+=36)
+    {
+        const V p=flock.pivots[i];
+        Check(Length(ResolveReef(p,4.62f)-p)<.0011f,"school swept radius");
+        for(float t : {0.f,1.7f,5.1f})
+        {
+            const V swim=Water::SchoolOffset(p,{150,0,0},t,v[i].motion);
+            const V midpoint=(v[i].p+v[i+1].p)*.5f+swim;
+            for(int step=-9;step<=10;++step)
+            {
+                const V hull=step==10 ? p+swim : midpoint+V(.4f*step,0,0);
+                V last;
+                for(size_t j=i;j<i+36;++j)
+                {
+                    const V q=v[j].p+Water::SchoolOffset(flock.pivots[j],hull,t,v[j].motion);
+                    Check(Length(q-p)<4.61f && Length(q-hull)>2.6f,"fish left free water");
+                    if(j%3) Check(Length(q-last)<.41f,"fish edge stretched by hull");
+                    last=q;
+                }
+            }
+        }
+    }
+    Check(Water::LampRange(28.f)==1 && Water::LampRange(31.99f)<.0001f &&
+          Water::LampRange(32.f)==0 && Water::LampRange(std::hypot(31.99f,10.f))==0,"lamp cutoff");
+}
+
 void Geometry()
 {
     for (int part=0;part<PartCount;++part)
@@ -331,7 +414,7 @@ int main()
 {
     int failures=0;
     for (auto test : {Navigation,Contact,Survey,SonarBoundary,Orbit,CameraAtSeabed,BowAtSeabed,
-                      Collision,Impact,Benchmark,Consistency,Geometry})
+                      Collision,Impact,Benchmark,Consistency,Separation,SchoolSweep,Geometry})
     {
         try { test(); }
         catch (const std::exception& error)

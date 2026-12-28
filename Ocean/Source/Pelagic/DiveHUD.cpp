@@ -56,17 +56,18 @@ void APelagicHUD::BeginPlay()
     Super::BeginPlay();
     DialFont = NewObject<UFont>(this);
     DialFont->FontCacheType = EFontCacheType::Runtime;
-    const FString Path = FPaths::ProjectContentDir() / TEXT("Type/BarlowSemiCondensed-Medium.ttf");
-    if (FPaths::FileExists(Path))
+    auto& Faces=DialFont->GetMutableInternalCompositeFont().DefaultTypeface;
+    auto Append=[&](FName Face,const TCHAR* File)
     {
-        DialFont->GetMutableInternalCompositeFont().DefaultTypeface.AppendFont(
-            NAME_None, Path, EFontHinting::Default, EFontLoadingPolicy::LazyLoad);
-    }
-    else
-    {
-        DialFont->RuntimeFontSource = ERuntimeFontSource::CoreStyleDefault;
-    }
-
+        const FString Path=FPaths::ProjectContentDir()/TEXT("Type")/File;
+        if(FPaths::FileExists(Path))
+            Faces.AppendFont(Face,Path,EFontHinting::Default,EFontLoadingPolicy::LazyLoad);
+    };
+    Append(NAME_None,TEXT("AlegreyaSans-Medium.ttf"));
+    Append(TEXT("Title"),TEXT("Bellefair-Regular.ttf"));
+    Append(TEXT("Italic"),TEXT("CrimsonText-SemiBoldItalic.ttf"));
+    Append(TEXT("Plate"),TEXT("Plates.ttf"));
+    if(Faces.Fonts.IsEmpty()) DialFont->RuntimeFontSource=ERuntimeFontSource::CoreStyleDefault;
     // Bake the envelopes once. Only the FIFO of a playing voice is mutable.
     constexpr float Durations[] = { 1.0f, 1.8f, 0.16f, .94f, .65f, 1.3f, .16f };
     for (int32 I = 0; I < UE_ARRAY_COUNT(Durations); ++I)
@@ -227,125 +228,142 @@ void APelagicHUD::DrawHUD()
     const Sea::Dive& Trip=Boat->GetDive();
 
     using namespace PelagicDials;
-    const float S = FMath::Min(Canvas->ClipX / 1440.f, Canvas->ClipY / 810.f);
-    if (S <= 0) return;
-    const float W = Canvas->ClipX / S, H = Canvas->ClipY / S;
-    const FLinearColor Cream(1.f, 0.93f, 0.77f), Mint(0.33f, 0.97f, 0.91f);
-    const FLinearColor Gold(1.f, 0.61f, 0.20f), Teal(0.09f, 0.36f, 0.39f);
-    const FLinearColor Ink(0.002f, 0.018f, 0.028f, 0.82f);
-    const double Time = GetWorld()->GetTimeSeconds();
-    // Keep the same guide visible across timed runs regardless of wall-clock speed.
-    static const bool bTimedRun = FParse::Param(FCommandLine::Get(), TEXT("DiveBench"));
-    const float Elapsed = bTimedRun ? 0.f : float(Time - GuideStart);
-    const float Fade = Opt.Hints? FMath::Clamp(16 - Elapsed, 0.f, 1.f) : 0.f;
-
-    // Feather the instrument glass into the scene in a single translucent batch.
+    const float S=FMath::Min(Canvas->ClipX/1440.f,Canvas->ClipY/810.f)*Opt.UIScale;
+    if(S<=0) return;
+    const float W=Canvas->ClipX/S, H=Canvas->ClipY/S;
+    const FLinearColor Cream=Opt.HighContrast ? FLinearColor::White : FLinearColor(1,.85f,.59f);
+    const FLinearColor Gold(1,.32f,.08f), Mint(.32f,.99f,.77f), Ink(.001f,.009f,.018f);
+    const FLinearColor Brass=Opt.HighContrast ? Cream : FLinearColor(.63f,.43f,.22f);
+    const bool bInReach=RangeM<=Sea::ScanRange, Cooling=PingAge<Sea::PingCooldown;
+    const FLinearColor Signal=bContact ? Mint : Gold;
+    // Each benchmark leg starts at the same simulation age, independent of frame time.
+    static const bool bTimedRun=FParse::Param(FCommandLine::Get(),TEXT("DiveBench"));
+    const float Elapsed=bTimedRun ? Trip.age : float(GetWorld()->GetTimeSeconds()-GuideStart);
+    const float Fade=Opt.Hints ? FMath::Clamp(12-Elapsed,0.f,1.f) : 0;
+    const bool Prompt=Trip.complete || bContact || Cooling || (bMissed && PingAge<4) || bInReach;
+    const float Center=W/2;
+    auto Label=[&](float X,float Y,const FString& Copy,float Size,FLinearColor Tint,FName Face=NAME_None,float Width=0)
     {
-        const FVector2D Zero = FVector2D::ZeroVector;
-        // Reuse the canvas tile's white texture without a direct RenderCore dependency.
-        const FCanvasTileItem White(Zero, Zero, FLinearColor::White);
-        FCanvasTriangleItem Glass(Zero, Zero, Zero, White.Texture);
-        Glass.BlendMode = SE_BLEND_Translucent;
-        Glass.TriangleList.Reset(144);
-        auto Shade = [&](float X, float Y, float RadiusX, float RadiusY, float Alpha)
+        FSlateFontInfo Type(DialFont.Get(),FMath::Max(8.f,Size*S),Face);
+        if(Width>0) ShipType::Fit(Type,Copy,Width*S);
+        FCanvasTextItem Item(FVector2D(X*S,Y*S),FText::FromString(Copy),Type,Tint);
+        Item.bCentreX=Item.bCentreY=true;
+        Item.EnableShadow(Ink.CopyWithNewOpacity(Tint.A*.86f),FVector2D(1,1)*S);
+        Canvas->DrawItem(Item);
+    };
+    auto Line=[&](float X,float Y,float U,float V,FLinearColor Tint,float Stroke=1)
+    {
+        DrawLine(X*S,Y*S,U*S,V*S,Tint,FMath::Max(1.f,Stroke*S));
+    };
+    auto Arc=[&](float X,float Y,float R,float Start,float Sweep,FLinearColor Tint,float Width=1)
+    {
+        const int N=FMath::Max(4,FMath::CeilToInt(FMath::Abs(Sweep)*R/5));
+        float A=X+R*FMath::Cos(Start),B=Y+R*FMath::Sin(Start);
+        for(int I=1;I<=N;++I)
         {
-            const FVector2D Origin(X * S, Y * S);
-            const FLinearColor Core = Ink.CopyWithNewOpacity(Opt.HighContrast ? .97f : Alpha);
-            const FLinearColor Clear = Ink.CopyWithNewOpacity(0);
-            auto Triangle = [&](FVector2D A, FVector2D B, FVector2D C, FLinearColor BColor, FLinearColor CColor)
-            {
-                FCanvasUVTri& T = Glass.TriangleList.AddDefaulted_GetRef();
-                T.V0_Pos = A; T.V1_Pos = B; T.V2_Pos = C;
-                T.V0_UV = T.V1_UV = T.V2_UV = Zero;
-                T.V0_Color = Core; T.V1_Color = BColor; T.V2_Color = CColor;
-            };
-            FVector2D A(RadiusX * S, 0);
-            for (int32 J = 1; J <= 8; ++J)
-            {
-                const float Angle = Tau * J / 32;
-                const FVector2D B(RadiusX * S * FMath::Cos(Angle), RadiusY * S * FMath::Sin(Angle));
-                const FVector2D U = Origin + A * 0.64, V = Origin + B * 0.64;
-                Triangle(Origin, U, V, Core, Core);
-                Triangle(U, Origin + A, Origin + B, Clear, Clear);
-                Triangle(U, Origin + B, V, Clear, Core);
-                A = B;
-            }
+            const float T=Start+Sweep*I/N;
+            const float U=X+R*FMath::Cos(T),V=Y+R*FMath::Sin(T);
+            Line(A,B,U,V,Tint,Width);
+            A=U; B=V;
+        }
+    };
+    auto Orbit=[&](float X,float Y,float R,FLinearColor Tint){ Arc(X,Y,R,0,Tau,Tint); };
+    auto Radial=[&](float X,float Y,float T,float A,float B,FLinearColor Tint,float Stroke=1)
+    {
+        const float U=FMath::Cos(T),V=FMath::Sin(T);
+        Line(X+A*U,Y+A*V,X+B*U,Y+B*V,Tint,Stroke);
+    };
+
+    // Soft ink washes under the dials, with the open water between them untouched.
+    const FVector2D Zero=FVector2D::ZeroVector;
+    const FCanvasTileItem White(Zero,Zero,FLinearColor::White);
+    FCanvasTriangleItem Glass(Zero,Zero,Zero,White.Texture);
+    Glass.BlendMode=SE_BLEND_Translucent;
+    Glass.TriangleList.Reset(384);
+    auto Shade=[&](float X,float Y,float RX,float RY,float Opacity)
+    {
+        const FVector2D O(X*S,Y*S);
+        const FLinearColor Core=Ink.CopyWithNewOpacity(Opt.HighContrast ? FMath::Min(1.f,Opacity*2) : Opacity);
+        const FLinearColor Clear=Ink.CopyWithNewOpacity(0);
+        auto Triangle=[&](FVector2D A,FVector2D B,FVector2D C,FLinearColor BColor,FLinearColor CColor)
+        {
+            FCanvasUVTri& T=Glass.TriangleList.AddDefaulted_GetRef();
+            T.V0_Pos=A; T.V1_Pos=B; T.V2_Pos=C;
+            T.V0_UV=T.V1_UV=T.V2_UV=Zero;
+            T.V0_Color=Core; T.V1_Color=BColor; T.V2_Color=CColor;
         };
-        Shade(0, 0, 380, 162, 0.46f);
-        Shade(W, 0, -296, 186, 0.38f);
-        Shade(0, H, 384, -178, 0.82f);
-        Shade(W, H, -328, -182, 0.62f);
-        if (Fade > 0)
+        FVector2D A(RX*S,0);
+        for(int I=1;I<=32;++I)
         {
-            Shade(W / 2, H, -495, -143, 0.76f * Fade);
-            Shade(W / 2, H, 495, -143, 0.76f * Fade);
-        }
-        Canvas->DrawItem(Glass);
-    }
-    auto Label = [&](float X, float Y, const FString& Copy, float Size, FLinearColor Tint, bool Center = false)
-    {
-        if(Opt.HighContrast) Tint=FLinearColor::White.CopyWithNewOpacity(Tint.A);
-        const FSlateFontInfo Type(DialFont.Get(), FMath::Max(8.f, Size * S * Opt.UIScale));
-        FCanvasTextItem TextItem(FVector2D(X * S, Y * S), FText::FromString(Copy), Type, Tint);
-        TextItem.bCentreX = Center;
-        TextItem.bCentreY = true;
-        TextItem.EnableShadow(Ink.CopyWithNewOpacity(Tint.A * 0.85f), FVector2D(1, 1) * S);
-        Canvas->DrawItem(TextItem);
-    };
-    auto Line = [&](float X, float Y, float U, float V, FLinearColor Tint, float Stroke = 1)
-    {
-        DrawLine(X * S, Y * S, U * S, V * S, Tint, FMath::Max(1.f, Stroke * S));
-    };
-    auto Orbit = [&](float X, float Y, float Radius, FLinearColor Tint)
-    {
-        float A = X + Radius, B = Y;
-        for (int32 I = 1; I <= 24; ++I)
-        {
-            const float U = X + Radius * FMath::Cos(Tau * I / 24);
-            const float V = Y + Radius * FMath::Sin(Tau * I / 24);
-            Line(A, B, U, V, Tint);
-            A = U;
-            B = V;
+            const FVector2D B(RX*S*FMath::Cos(Tau*I/32),RY*S*FMath::Sin(Tau*I/32));
+            const FVector2D U=O+A*.54,V=O+B*.54;
+            Triangle(O,U,V,Core,Core);
+            Triangle(U,O+A,O+B,Clear,Clear);
+            Triangle(U,O+B,V,Clear,Core);
+            A=B;
         }
     };
+    const float DX=119,DY=H-100,SX=W-91,SY=H-91;
+    Shade(DX,DY,173,166,.64f);
+    Shade(W-185,SY,269,107,.57f);
+    if(Fade>0) Shade(Center,H-39,354,49,.56f*Fade);
+    if(Prompt) Shade(Center,76,341,80,.58f);
+    Canvas->DrawItem(Glass);
 
-    // The transit mark echoes the armillary at the center of the reef.
-    Orbit(56, 56, 15, Mint);
-    Line(34, 64, 78, 48, Cream, 1.6f);
-    Orbit(66, 52, 3, Gold);
-    Label(91, 46, TEXT("P E L A G I C"), 16, Cream);
+    // A pressure scale with a forked index. The second arc is the log (0–10 m/s).
+    constexpr float Start=-3.44f, Sweep=3.74f;
+    Arc(DX,DY,79,Start,Sweep,Brass);
+    constexpr int MinDepth=65, Span=50;
+    for(int I=0;I<=Span;++I)
+    {
+        const float A=Start+Sweep*I/Span;
+        Radial(DX,DY,A,I%5 ? 71 : 65,76,I%5 ? Brass : Cream,I%5 ? 1 : 1.7f);
+        if((MinDepth+I)%10==0)
+            Label(DX+96*FMath::Cos(A),DY+96*FMath::Sin(A),FString::FromInt(MinDepth+I),10,Cream);
+    }
+    const float Needle=Start+Sweep*FMath::Clamp((DepthM-MinDepth)/Span,0.f,1.f);
+    Radial(DX,DY,Needle,56,87,Gold,2.5f);
+    Orbit(DX+83*FMath::Cos(Needle),DY+83*FMath::Sin(Needle),4,Gold);
+    Label(DX,DY-37,TEXT("D E P T H"),10,Cream);
+    Label(DX,DY-3,FString::Printf(TEXT("%.1f m"),DepthM),25,Cream,TEXT("Title"));
+    Label(DX,DY+27,FString::Printf(TEXT("%.1f m/s"),SpeedMps),13,Cream);
+    for(int I=0;I<=20;++I)
+        Radial(DX,DY,2.52f-I*.095f,50,I%5 ? 54 : 58,SpeedMps>I*.5f ? Gold : Brass,1.4f);
+    Label(DX-73,DY+50,TEXT("L"),17,bLight ? Gold : Brass,TEXT("Plate"));
+    if(!bLight) Line(DX-81,DY+58,DX-65,DY+42,Cream,1.6f);
+    if(bSilent) Label(DX+84,DY+49,TEXT("Muted"),13,Cream,TEXT("Italic"));
+
+    // Plan view relative to the bow. The inner circle is the sonar acquisition range.
+    Orbit(SX,SY,50,Brass);
+    Orbit(SX,SY,25,Brass);
+    for(int I=0;I<32;++I)
+        Radial(SX,SY,Tau*I/32,I%8 ? 45 : 40,48,I%8 ? Brass : Cream);
+    Line(SX-4,SY+4,SX,SY-6,Cream,2);
+    Line(SX+4,SY+4,SX,SY-6,Cream,2);
+    if(!Opt.ReducedMotion && PingAge<Sea::PulseDuration)
+        Orbit(SX,SY,25*PingAge/Sea::PulseDuration,Mint);
+    if(Cooling) Arc(SX,SY,54,-Tau/4,Tau*PingAge/Sea::PingCooldown,Mint,2);
+    if(Opt.Markers && !Trip.complete)
+    {
+        const Sea::V Delta=Trip.beacon-Trip.sub;
+        const float Bearing=FMath::Atan2(Delta.y,Delta.x)-Trip.yaw-Tau/4;
+        const float R=FMath::Min(43.f,25*RangeM/Sea::ScanRange);
+        const float BX=SX+R*FMath::Cos(Bearing),BY=SY+R*FMath::Sin(Bearing);
+        Orbit(BX,BY,4,Signal);
+        Line(BX-2,BY,BX+2,BY,Signal,3);
+    }
     const TCHAR* Stations[]={TEXT("The Orrery"),TEXT("Meridian Gate"),TEXT("Tide Spire")};
-    Label(91, 77, FString::Printf(TEXT("0%d   /   %s"), Trip.station+1, Stations[Trip.station]), 14, Mint);
-    for(int I=0;I<3;++I) Line(92+I*49,100,132+I*49,100,I<LastSample?Gold:Teal,3);
-    Label(42,128,TEXT("ESC    Settings"),12,Cream);
-
-    Label(W - 120, 40, TEXT("D E P T H"), 12, Mint, true);
-    Label(W - 120, 71, FString::Printf(TEXT("%.1f m"), DepthM), 25, Cream, true);
-    const float TickOffset = FMath::Frac(DepthM) * 10;
-    for (int32 J = -3; J <= 3; ++J)
+    const float StationX=W-249;
+    Label(StationX,SY-30,FString::Printf(TEXT("S T A T I O N    %02d"),Trip.station+1),10,Cream);
+    Label(StationX,SY,Stations[Trip.station],21,Cream,TEXT("Italic"));
+    Label(StationX,SY+29,Trip.complete ? TEXT("Recorded") : bContact ? TEXT("Locked") :
+          FString::Printf(TEXT("%.1f m"),RangeM),14,bContact ? Mint : Cream);
+    for(int I=0;I<3;++I)
     {
-        const float Y = 62 + J * 10 - TickOffset;
-        const bool bMajor = (FMath::FloorToInt(DepthM) + J) % 5 == 0;
-        Line(W - 41, Y, W - (bMajor ? 57 : 49), Y, Teal, 2);
+        const float X=StationX+(I-1)*14;
+        Orbit(X,SY+53,3,I<LastSample ? Gold : Brass);
+        if(I<LastSample) Line(X-2,SY+53,X+2,SY+53,Gold,4);
     }
-    Line(W - 57, 62, W - 34, 62, Gold, 2);
-
-    Label(42, H - 79, FString::Printf(TEXT("%.1f m/s"), SpeedMps), 19, Cream);
-    for (int32 I = 0; I < 20; ++I)
-    {
-        const float X = 43 + I * 5.5f;
-        Line(X, H - 57, X, H - 47, SpeedMps > I * 0.5f ? Mint : Teal, 3);
-    }
-    Label(165, H - 52, bLight ? TEXT("LAMP  ON") : TEXT("LAMP  OFF"), 12, bLight ? Gold : Cream);
-    if (bSilent) Label(165, H - 77, TEXT("MUTED"), 12, Cream);
-
-    const bool bInReach = RangeM <= Sea::ScanRange;
-    const FLinearColor Signal = bContact ? Mint : Gold;
-    Orbit(W - 60, H - 60, 17, Teal);
-    Orbit(W - 60, H - 60, 3, Signal);
-    if (!Opt.ReducedMotion && PingAge < 1.4f) Orbit(W - 60, H - 60, 4 + 17 * PingAge, Mint);
-    Label(W - 152, H - 72, bContact ? TEXT("LINKED") : TEXT("BEACON"), 11, Signal, true);
-    Label(W - 152, H - 48, FString::Printf(TEXT("%.1f m"), RangeM), 17, Cream, true);
 
     // Keep the optical axis clear. When the beacon leaves view, point toward it at the edge.
     FVector2D Pixel;
@@ -353,7 +371,7 @@ void APelagicHUD::DrawHUD()
     float X = bInFront ? float(Pixel.X) / S : W / 2;
     float Y = bInFront ? float(Pixel.Y) / S : H / 2;
     if (!Opt.Markers || Trip.complete) {}
-    else if (!bInFront || X < 40 || X > W - 40 || Y < 140 || Y > H - 140)
+    else if (!bInFront || X < 40 || X > W - 40 || Y < 140 || Y > H - 212)
     {
         if (!bInFront)
         {
@@ -365,7 +383,7 @@ void APelagicHUD::DrawHUD()
             Y = H / 2;
         }
         X = FMath::Clamp(X, 40.f, W - 40);
-        Y = FMath::Clamp(Y, 140.f, H - 140);
+        Y = FMath::Clamp(Y, 140.f, H - 212);
         const FVector2D Dir = (FVector2D(X, Y) - FVector2D(W, H) * 0.5).GetSafeNormal();
         for (float Side : { -1.f, 1.f })
             Line(X, Y, X - 12 * Dir.X + Side * 7 * Dir.Y, Y - 12 * Dir.Y - Side * 7 * Dir.X, Signal, 2);
@@ -379,33 +397,28 @@ void APelagicHUD::DrawHUD()
         Line(X + 5, Y, X, Y + 7, Signal, 1.5f);
         if (!Opt.ReducedMotion && PingAge < 1) Orbit(X, Y, 11 + 21 * PingAge, Mint);
     }
-    auto Key=[](const FKey& K){return K.GetDisplayName(false).ToString();};
-    const bool Cooling=PingAge<Sea::PingCooldown;
-    const float Center=W/2;
-    if(Trip.complete || bContact || Cooling || (bMissed && PingAge<4.f) || bInReach)
+    auto Key=[](const FKey& K){return ShipType::KeyName(K);};
+    if(Prompt)
     {
         FString Action;
-        if(Trip.complete) Action=FString::Printf(TEXT("SURVEY COMPLETE     /     3 OF 3      ·      %s   Dive again"),*Key(Opt.Reset));
-        else if(bContact) Action=FString::Printf(TEXT("SIGNAL LOCKED      /      %s   Record sample"),*Key(Opt.Interact));
-        else if(bMissed && PingAge<4.f) Action=TEXT("NO RETURN     /     Approach within 13 m");
-        else if(Cooling) Action=TEXT("LISTENING");
-        else Action=FString::Printf(TEXT("%s     Send sonar"),*Key(Opt.Ping));
-        const float Width=FMath::Max(220.f,(Action.Len()*9.f+48)*Opt.UIScale);
-        const float Top=H*.103f;
-        DrawRect(Ink,(Center-Width/2)*S,(Top-22)*S,Width*S,44*S);
-        Label(Center,Top,Action,16,Gold,true);
-        const float Charge=FMath::Clamp(PingAge/Sea::PingCooldown,0.f,1.f);
-        Line(Center-Width/2,Top+22,Center-Width/2+Width*Charge,Top+22,Mint,2);
+        if(Trip.complete) Action=FString::Printf(TEXT("Survey complete     ·     %s   Dive again"),*Key(Opt.Reset));
+        else if(bContact) Action=FString::Printf(TEXT("%s    Record sample"),*Key(Opt.Interact));
+        else if(bMissed && PingAge<4) Action=TEXT("No return    ·    Approach within 13 m");
+        else if(Cooling) Action=TEXT("Listening");
+        else Action=FString::Printf(TEXT("%s    Send sonar"),*Key(Opt.Ping));
+        Label(Center,43,TEXT("S"),17,Signal,TEXT("Plate"));
+        Label(Center,79,Action,20,Cream,TEXT("Italic"),532);
     }
     if(Fade>0)
     {
-        const FString Hint=Elapsed<8?
-            FString::Printf(TEXT("%s%s%s%s   Move     /     %s   Rise     /     %s   Dive     /     %s   Boost"),
-                *Key(Opt.Forward),*Key(Opt.Left),*Key(Opt.Reverse),*Key(Opt.Right),*Key(Opt.Rise),*Key(Opt.Descend),*Key(Opt.Boost)):
-            FString::Printf(TEXT("%s   Lamp     /     %s   Reset     /     %s   Instruments     /     %s   Mute"),
-                *Key(Opt.Light),*Key(Opt.Reset),*Key(Opt.HideHUD),*Key(Opt.MuteKey));
-        Label(Center,H-83,Hint,14,Cream.CopyWithNewOpacity(Fade),true);
-        const FString Goal=FString::Printf(TEXT("%s   Sonar within 13 m      /      %s   Record each of 3 signals"),*Key(Opt.Ping),*Key(Opt.Interact));
-        Label(Center,H-49,Goal,14,Mint.CopyWithNewOpacity(Fade),true);
+        FString Hint;
+        if(Elapsed<4)
+            Hint=FString::Printf(TEXT("%s %s %s %s   Move     ·     Esc   Settings"),
+                *Key(Opt.Forward),*Key(Opt.Left),*Key(Opt.Reverse),*Key(Opt.Right));
+        else if(Elapsed<8)
+            Hint=FString::Printf(TEXT("%s   Rise     ·     %s   Dive     ·     %s   Boost"),
+                *Key(Opt.Rise),*Key(Opt.Descend),*Key(Opt.Boost));
+        else Hint=FString::Printf(TEXT("%s   Sonar within 13 m     ·     %s   Record"),*Key(Opt.Ping),*Key(Opt.Interact));
+        Label(Center,H-39,Hint,14,Cream.CopyWithNewOpacity(Fade),NAME_None,FMath::Min(490.f,W-705));
     }
 }
