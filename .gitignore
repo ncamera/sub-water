@@ -1,1 +1,13 @@
+Ocean/Binaries/
+Ocean/DerivedDataCache/
+Ocean/Intermediate/
+Ocean/Saved/
+Ocean/.vs/
+Ocean/*.sln*
+Ocean/Content/Generated/
+**/__pycache__/
+*.obj
+*.pdb
+*.ilk
 /.work-harness/
+Ocean/Build/Windows/FileOpenOrder/

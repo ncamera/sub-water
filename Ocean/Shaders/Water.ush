@@ -1,0 +1,138 @@
+// Shared by the Unreal material graph and the standalone shader inspection pass.
+// Linear radiance, distances in metres. Part IDs match Sea::Part in Dive.h.
+struct PelagicWater
+{
+    float3 Drift(float3 p, float part, float t, float motion, float spin, float3 heading, float3 axis, float calm)
+    {
+        if(motion>0)
+        {
+            float sway=sin(t*.72+p.x*.35+p.z*.41)+.38*sin(t*1.04+p.y*.22);
+            return float3(.69,.46,.05)*sway*motion*(1-.92*calm);
+        }
+        if(motion<0)
+        {
+            float hand=sign(p.y);
+            float2 blade=p.yz-float2(hand*.94,-.12);
+            float2 delta=blade*(cos(spin)-1)+float2(-blade.y,blade.x)*sin(spin)*hand;
+            return (axis*delta.x+cross(heading,axis)*delta.y)*(1-calm);
+        }
+        if (part == 3)
+        {
+            float span = smoothstep(1.9, 13.5, abs(p.x));
+            float tail = smoothstep(4, 16, -p.y);
+            return float3(1.38 * tail * sin(1.4*t + p.y*.57), 0,
+                2.6*span*sin(1.32*t + .21*p.y - span*1.65) + .84*tail*cos(1.5*t + p.y*.34));
+        }
+        if (part == 4)
+            return float3(.8*sin(.93*t+p.y*.32), 4*sin(t*.35), .62*sin(1.3*t+p.y*.55+p.x*.26));
+        if (part == 5)
+            return float3(.3*sin(p.z*.31+t*.7), .6*sin(p.x*.25+t*.3), .6*sin(p.y+t*.52));
+        return 0;
+    }
+
+    float Waves(float2 xy, float t)
+    {
+        float a = sin(xy.x*1.28 + .9*sin(xy.y+t*.53)+t*.36);
+        float b = sin(xy.y*1.71 + .8*sin(xy.x-t*.32)-t*.51);
+        float c = cos(dot(xy,float2(.78,1.04))+t*.29);
+        return saturate(1-abs(a+b+.73*c)*2.9);
+    }
+
+    // Smooth, deterministic world-space pigment variation without texture streaming.
+    float Grain(float2 x)
+    {
+        float2 i=floor(x), f=frac(x);
+        f=f*f*(3-2*f);
+        float4 h=frac(float4(i.x,i.x+1,i.x,i.x+1)*.1031+float4(i.y,i.y,i.y+1,i.y+1)*.1733);
+        h=frac(h*(h+33.33)*(h+2.9));
+        return lerp(lerp(h.x,h.y,f.x),lerp(h.z,h.w,f.x),f.y);
+    }
+    float3 Shade(float3 p, float3 eye, float3 n, float3 color, float2 info,
+                 float4 state, float4 hull, float4 aim, float4 ping, float3 optics, float3 lens)
+    {
+        float t=state.x, style=state.y, glow=info.x, part=round(info.y);
+        float night=step(1.5,style), jade=step(.5,style)-night;
+        float detail=optics.y;
+        t*=1-.8*optics.z;
+        float3 ray=p-eye;
+        float dist=max(.001,length(ray));
+        float3 view=ray/dist;
+        float3 sun=normalize(float3(.68,-.44,.64));
+        float above=smoothstep(-.52,.9,view.z);
+        float beam=saturate(dot(view,sun));
+        float2 plane=eye.xy+(view.xy-view.z*sun.xy/sun.z)*min(44.,dist*.83);
+        float shafts=sin(plane.y*.53 + .24*plane.x + .22*t)+.53*sin(plane.y*1.07+.67*plane.x-.16*t);
+        shafts=.3+.7*smoothstep(-1.,1.28,shafts);
+        float3 zenith=lerp(float3(.025,.25,.296),float3(.057,.177,.142),jade);
+        zenith=lerp(zenith,float3(.017,.024,.083),night);
+        float3 ink=lerp(float3(.001,.014,.029),float3(.002,.018,.017),jade)*(1-.90*night);
+        // Project the shaft field toward the surface, with a soft sun patch.
+        float2 uv=eye.xy*.026+(view.xy-sun.xy*.72)*1.5/max(view.z+.75,.15);
+        float columns=detail>0 ? Grain(uv*3.5+t*.018)*Grain(uv*14-t*.012) : .18;
+        float scatter=pow(beam,6)*(.38+shafts*.65+columns*2.4);
+        float3 water=lerp(ink,zenith,above*above) + zenith*scatter;
+        water+=float3(.91,.94,.68)*pow(beam,35)*(.21+columns)*(1-.96*night);
+
+        float lensDist=length(lens-p);
+        float3 amber=float3(1,.47,.115);
+        float3 aqua=float3(.1,.84,1);
+        float3 toLamp=p-hull.xyz;
+        float cone=smoothstep(.843,.985,dot(aim.xyz,normalize(toLamp+float3(0,0,.0001))))*hull.w;
+        float3 albedo=color*color;
+        float3 lit=0;
+        if (part!=2)
+        {
+            n=normalize(n+float3(0,0,.00001));
+            if(dot(n,view)>0) n=-n;
+            float diffuse=saturate(dot(n,sun)*.68+.36);
+            float rim=pow(1-saturate(-dot(n,view)),3);
+            float2 strata=p.xy+p.z*float2(.51,-.24);
+            float caustic=Waves(strata,t)*optics.x;
+            if(detail>1)
+            {
+                caustic*=.42+.86*Waves(strata.yx*1.37,t*.77);
+                if(part==0)
+                {
+                    float mineral=Grain(strata*1.1)*.37+Grain(strata*.23)*.44+Grain(strata*6.7)*.19;
+                    albedo*=lerp(float3(.41,.51,.62),float3(1.25,1.13,.96),mineral);
+                    albedo+=float3(.046,.077,.047)*smoothstep(.52,.77,mineral)*saturate(n.z);
+                }
+            }
+            float3 skylight=lerp(float3(.23,.54,.76),float3(.21,.41,.31),jade);
+            float sheen=pow(saturate(dot(reflect(view,n),sun)),26);
+            float shade=.44+.56*smoothstep(-6,-.5,p.z);
+            float3 light=skylight*(.24+diffuse*shade*(1.7+1.1*caustic*caustic))*(1-.94*night);
+            light+=amber*(.97+state.z*1.2)/(1+.32*lensDist*lensDist);
+            if(part==1) light+=float3(.29,.23,.18)*(.72+.28*n.z);
+            light+=float3(1,.91,.64)*cone*(4.2/(1+.025*dot(toLamp,toLamp)));
+            lit=albedo*(light+glow)+skylight*(rim*.23+sheen*.67)*(1-.62*night);
+            if(part==0)
+            {
+                // Soft projected hull occlusion on the bed, stretched along the keel.
+                float2 keel=aim.xy*rsqrt(.001+dot(aim.xy,aim.xy));
+                float2 offset=toLamp.xy-sun.xy*toLamp.z*.32;
+                float2 shadow=float2(dot(offset,keel)*.44,dot(offset,keel.yx*float2(-1,1))*.76);
+                lit*=1-.74*saturate(n.z)*exp(-dot(shadow,shadow))*smoothstep(0.,1.,-toLamp.z);
+                lit*=lerp(.67,1.,smoothstep(-7.,.5,p.z));
+            }
+            if (part==3) lit+=aqua*rim*.33;
+            float echo=length(p-ping.xyz)-min(ping.w,1.)*13;
+            float ring=(1-smoothstep(.03,.24,abs(echo)))+.27*(1-smoothstep(.1,1.45,abs(echo+.45)));
+            if(part!=1) lit+=aqua*ring*(1.24-.81*optics.z)*saturate((1.34-ping.w)*3);
+        }
+        float density=.035+.016*jade+.025*night;
+        float3 absorb=exp(-max(0.,dist-4)*density*float3(1.65,1,.81));
+        if(part==1) absorb=1;
+        if(part==2) absorb=0;
+        float3 result=lerp(water,lit,absorb);
+        // Bounded in-scattering along the visible segment. Geometry occludes the halo.
+        float3 d=lens-eye;
+        float3 miss=d-view*clamp(dot(d,view),0.,dist);
+        result+=amber*(.42+state.z)/(1+dot(miss,miss)*1.57);
+        float3 tip=hull.xyz+aim.xyz*8;
+        d=tip-eye;
+        miss=d-view*clamp(dot(d,view),0.,dist);
+        if(part!=1) result+=float3(.085,.099,.068)*hull.w*exp(-dot(miss,miss)*.14);
+        return max(result,0.);
+    }
+};

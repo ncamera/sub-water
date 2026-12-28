@@ -1,5 +1,19 @@
 # sub-water
 
+## Pelagic
+
+[Open the Unreal Engine 5.9 project](Ocean/README.md) for the playable survey dive, art direction, controls, build instructions and performance study.
+
+![Survey vessel approaching the submerged observatory](Ocean/Study/Sunwell.png)
+
+The [PC design study](Ocean/PCDesign.md) compares controls and tuning options. The [rendering guide](Ocean/Techniques.md) maps effects to costs and limitations.
+
+## Work continuity
+
+The [local task register](harness/README.md) keeps owners, open checks and the next action available through long runs. Run `./harness/task.ps1 list` after a handoff. Private work records stay outside Git.
+
+## Engineering skills
+
 Three reusable skills for software decisions. Start with the question that matters. Each skill works on its own.
 
 | Question | Skill | Example request |
