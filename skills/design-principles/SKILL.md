@@ -11,9 +11,9 @@ Start with a concrete choice. Which plausible alternative would this principle r
 
 For an autonomy evaluation, set aside unseen cases before reading project history. Keep their outcomes out of rule drafting and follow the blind procedure below.
 
-Read the relevant project instructions, architecture decisions, contracts, tests, and goals. Look for a prior decision and its rationale in reviews or history. Repeated code can reflect a legacy constraint. Treat frequency alone as weak evidence.
+Read the relevant instructions, decisions, contracts, tests and goals. Check that a precedent still governs. Repeated code can reflect a legacy constraint or experiment. In OpenSpec, distinguish current requirements in `openspec/specs/` from pending changes in `openspec/changes/<id>/`. Use archives and history for rationale and verify adoption against current records.
 
-Use the project's existing records and IDs. In their absence, look for `docs/design-principles.md` and `docs/project-goals.md`. When asked to establish principles, use `docs/design-principles.md` as the fallback destination and assign stable `P-*` IDs. Link relevant goals by their existing IDs, such as `G-*`. Keep project knowledge in the project. Return a draft in chat when documentation edits are outside the task.
+Follow the project's change process and reuse its records and IDs. Only as a fallback, use `docs/design-principles.md` with stable `P-*` IDs and link goals in `docs/project-goals.md` by `G-*` ID. Keep project knowledge in the project. A proposal stays in planning. Return a draft in chat when edits are outside scope.
 
 On a new project, start with the user outcome and the first expensive choice. Offer a provisional recommendation with a specific downside. Ask about the tradeoff only if the answer would materially change the design and available evidence cannot resolve it.
 
@@ -44,12 +44,14 @@ Report the choice, decisive rule and evidence, downside, and what would reverse 
 
 ## Check whether the rule earns autonomy
 
-Test an ordinary choice, a nearby exception, and a case requiring human judgment without labeling which is which. Give an unexposed evaluator only the rule under test and the facts available before each decision. Exclude answer-bearing examples, review conclusions, later code, tests, and history. Record the predicted action or escalation and its rationale before revealing the owner's answer.
+Test an ordinary choice, a nearby exception and a case requiring human judgment without labeling which is which. Give an unexposed evaluator only the rule and facts available before each decision. Exclude revealing examples, review conclusions, later code, tests and history. Before revealing outcomes, record the evaluator's preferred option and rationale separately from its decision to act or consult.
 
 Use exposed or previously replayed cases only as regression checks. Exclude them from autonomy scores. If blind historical testing is impractical, record a prediction for the next live decision before receiving feedback. Label constructed examples hypothetical and keep them unscored.
 
-Compare predictions with the owner's decisions. Track wrong choices, unnecessary questions, and missed escalations separately by scope. A correct guess for the wrong reason needs another case. If the outcome is unknown, leave the case unscored.
+Record two independent answers from the owner. Which option and why? Was the agent expected to act or consult? Score each prediction against its own answer and leave unknowns unscored. A matching choice says nothing about permission. Track wrong choices, unnecessary questions and missed consultations by scope.
 
-After a correction, isolate what was missing. A mistaken measurement calls for a better check. A changed priority belongs in the goals. For a durable decision rule, propose the narrowest revision, preserve the source and any superseded decision, and replay old and fresh cases before relying on it more broadly.
+Reduce routine questions only within existing authority when fresh cases across those situations consistently show sound reasoning and correct consultation decisions. Resume asking on a missed consultation, changed constraints or an unfamiliar tradeoff that affects the choice.
+
+After a correction, fix the measurement, revisit the goal or propose a narrow rule revision as appropriate. Preserve the source and superseded decision. Check for contradictions with related requirements and flag affected scenarios, tasks and tests for rechecking. Replay prior cases and test fresh ones before relying on the revision.
 
 Adapted from pstack's [Model the Domain](https://github.com/cursor/plugins/blob/main/pstack/skills/principle-model-the-domain/SKILL.md) and [Encode Lessons in Structure](https://github.com/cursor/plugins/blob/main/pstack/skills/principle-encode-lessons-in-structure/SKILL.md).
