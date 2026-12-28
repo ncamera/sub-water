@@ -23,7 +23,7 @@ public:
 
 private:
     UPROPERTY(Transient)
-    TObjectPtr<UFont> DialFont;
+    TObjectPtr<UFont> InterfaceFont;
 
     enum class ECue : uint8 { Sonar, Beacon, Switch, Return, Impact, Sample, Console, Count };
     static constexpr int CueCount=int(ECue::Count);
@@ -34,7 +34,7 @@ private:
     float Surge=0, Hiss=0, Phase=0, Bubble=0, BubblePhase=0, BubblePitch=0, Revolutions=0;
     float MasterGain=1, SonarGain=1, EffectsGain=1;
     double LastImpact=-10;
-    int LastSample=0, LastTab=0;
+    int LastSample=0, LastCollection=0, LastTab=0;
     bool bMissed=false, bWasOpen=false;
     float CueLevel(ECue Cue) const
     {
@@ -45,9 +45,7 @@ private:
     TWeakObjectPtr<UAudioComponent> Voices[CueCount];
     TArray<int16> Samples[CueCount];
 
-    FVector Target = FVector::ZeroVector;
     float DepthM = 0, SpeedMps = 0, RangeM = 0, PingAge = 100;
-    double GuideStart = 0, ContactTime = -100;
-    int32 Look = 0;
+    double GuideStart = 0, LampChanged = -100, AudioChanged = -100;
     bool bReady = false, bContact = false, bLight = false, bSuppressed = false, bSilent = false;
 };

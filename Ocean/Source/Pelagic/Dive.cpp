@@ -50,6 +50,7 @@ V Dive::RayCenter() const
 void Dive::Step(float dt, const Controls& input)
 {
     dt=std::clamp(dt,0.f,.1f);
+    sampleFlash=std::max(0.f,sampleFlash-dt);
     if(input.light) lamp=!lamp;
     if(input.interact && found && !complete)
     {
@@ -62,9 +63,15 @@ void Dive::Step(float dt, const Controls& input)
             pulse=100; // A return from the last station cannot acquire the next one.
         }
     }
+    else if(input.interact)
+    {
+        if(const Member* target=Target())
+            Act(target->id,target->species==Species::Pod ? Action::Harvest : Action::Capture);
+    }
     if(input.ping && pulse>=PingCooldown-.00001f)
     {
         pulse=0;
+        ++wave;
         origin=sub;
         missed=false;
     }
@@ -127,6 +134,96 @@ void Dive::Step(float dt, const Controls& input)
     const float targetArm=distance*std::hypot(1.f,2.1f/8.5f)+(input.reducedMotion ? 0.f : .075f*Length(velocity));
     const float extension=previousArm+(targetArm-previousArm)*(1-std::exp(-dt*8));
     camera=sub+arm*ClearDistance(sub,arm,extension,RayCenter());
+    AdvanceLife(dt,input.reducedMotion);
+    const Member* target=Target();
+    nearby=target ? (target->species==Species::Pod ? 1 : 2) : 0;
+}
+
+void Dive::AdvanceLife(float dt,bool calm)
+{
+    // Limit catch-up work after a hitch. Backdate the moving sonar front
+    // for each substep rather than broadcasting to the whole colony at once.
+    constexpr double step=1./60.;
+    remainder+=std::clamp(dt,0.f,.1f);
+    while(remainder+1.e-9>=step)
+    {
+        remainder-=step;
+        const float lag=float(remainder);
+        Stimulus event{sub-velocity*lag,velocity,origin,RayCenter(),age-lag,pulse-lag,wave,calm};
+        garden.Tick(event);
+        school.Tick(event);
+        const V giant=event.hero;
+        const float pressure=std::clamp((11.f-Length(giant-event.hull))*.18f,0.f,1.f);
+        reflex=std::max(reflex*.973f,pressure);
+        if(event.Hit(giant,lastEcho)) reflex=1;
+        ++ticks;
+    }
+}
+
+const Member* Dive::Target() const
+{
+    const Member* chosen=nullptr;
+    const V facing=Forward();
+    float best=100;
+    auto consider=[&](const Member& member)
+    {
+        const V d=member.position-sub;
+        const float dist2=Dot(d,d);
+        if(!member.Alive() || dist2>36.f || dist2<.001f) return;
+        const float range=std::sqrt(dist2);
+        const float aim=Dot(d,facing)/range;
+        const float score=range+(1-aim)*5.f;
+        if(aim<.72f || score>=best) return;
+        if(Occlusion(sub,d/range,range)<range-.06f) return;
+        best=score;
+        chosen=&member;
+    };
+    for(const auto& plant:garden.plants) consider(plant.life);
+    for(const auto& animal:school.fish) consider(animal.life);
+    return chosen;
+}
+
+bool Dive::Act(uint32_t id,Action action,float amount)
+{
+    const Member* target=Target();
+    if(!target || target->id!=id) return false;
+    auto apply=[&](Member& member)
+    {
+        if(action==Action::Damage)
+        {
+            if(!std::isfinite(amount) || amount<=0) return false;
+            member.health=std::max(0.f,member.health-amount);
+            if(member.health>0) return true;
+            member.state=State::Dead;
+        }
+        else
+        {
+            if(action==Action::Capture && member.species==Species::Fish)
+            {
+                member.state=State::Captured;
+                ++catches;
+            }
+            else if(action==Action::Harvest && member.species==Species::Pod)
+            {
+                member.state=State::Harvested;
+                ++pods;
+            }
+            else return false;
+            ++samples;
+            sampleFlash=1.6f;
+        }
+        ++revision;
+        return true;
+    };
+    for(auto& p:garden.plants) if(&p.life==target) return apply(p.life);
+    for(auto& f:school.fish) if(&f.life==target) return apply(f.life);
+    return false;
+}
+
+void Dive::DrawLife(Mesh& out) const
+{
+    garden.Draw(out);
+    school.Draw(out);
 }
 
 void BuildPart(Mesh& m,int id)
@@ -138,45 +235,40 @@ void BuildPart(Mesh& m,int id)
     if(id==Sky) { m.Ball({},V(240,240,240),0xffffff,0,28,16); return; }
     uint32_t seed=16419;
     auto rand01=[&seed](){ seed=1664525u*seed+1013904223u; return (seed>>8)*(1.f/16777216.f); };
-    if(id==Shoal)
-    {
-        // Disjoint swept bays. Keep the telegraph line to the first target open.
-        const V schools[]={{10,-5,3.7f},{20,6,2.8f},{34,-6,10},{36,6,4},{56,-14,10},{48,12,4},{-11,2,3}};
-        std::vector<V> placed;
-        for(int k=0;k<7;++k)
-        for(int j=0;j<130;++j)
-        {
-            float u=rand01()*2-1;
-            const V p=schools[k]+V(u*5,rand01()*2.1f-1.f+.8f*std::sin(3*u),.92f*std::sin(u*3.8f)+rand01()*1.45f-.72f);
-            // 1.13 m swim + 3.04 m escape + 0.41 m animated body. Include hero travel.
-            if(Length(ResolveReef(p,4.62f)-p)>.001f || Length(ResolveFauna(p,6.55f,{17,-4,10.25f})-p)>.001f) continue;
-            bool busy=false;
-            for(V b:placed) if(Length(p-b)<.43f) { busy=true; break; }
-            if(busy) continue;
-            placed.push_back(p);
-            const float r=.12f+.12f*rand01();
-            const V f=Unit(V(1,.2f*std::cos(u*3),.04f)),y=Unit(Cross({0,0,1},f)),z=Cross(f,y);
-            const int base=int(m.vertices.size());
-            const Color back=k%3==1 ? 0x9d543b : 0x086c8a;
-            const Color flash=k%3==1 ? 0xffb251 : 0xb2edf7;
-            V nose=p+f*r,tail=p-f*r*.86f,top=p+z*r*.29f,belly=p-z*r*.23f;
-            for(float sign : {-1.f,1.f})
-            {
-                V side=p+y*(r*.19f*sign);
-                m.Tri(nose,side,top,back,.18f);
-                m.Tri(tail,top,side,back,.27f);
-                m.Tri(nose,belly,side,flash,.62f);
-                m.Tri(tail,side,belly,flash,.5f);
-                m.Tri(tail,tail-f*r*.48f+z*(sign*r*.35f),tail-f*r*.26f,flash,.32f);
-                m.Tri(side,side+y*(sign*r*.26f)-f*r*.41f,p-f*r*.4f,back,.18f);
-            }
-            m.pivots.resize(m.vertices.size(),p);
-            for(int i=base;i<int(m.vertices.size());++i)
-                m.vertices[i].motion=float(k+1)+.1f*std::max(0.f,Dot(p-m.vertices[i].p,f)/r);
-        }
-    }
+    if(id==Shoal) { Dive{}.DrawLife(m); return; }
     if(id==Plankton)
     {
+        // Low, non-harvestable epiphytes colour the edge of the sand channel.
+        // Their roots stay pinned while the upper blades trail in the current.
+        for(int patch=0;patch<245;++patch)
+        {
+            const float x=-10+rand01()*70;
+            const float y=(patch%2 ? -1.f : 1.f)*(1.6f+rand01()*12.f);
+            if(Bed(x,y)<-9) continue;
+            const float height=.31f+rand01()*.93f;
+            const Color tip=patch%7==0 ? 0xff9156 : patch%3 ? 0x70beb0 : 0xc5bc65;
+            for(int k=0;k<16;++k)
+            {
+                const float a=k*2.4f+x;
+                const V axis(std::cos(a),std::sin(a),0), side(-axis.y,axis.x,0);
+                const float r=.09f+.051f*k;
+                V root=V(x,y,0)+axis*r;
+                root.z=Bed(root.x,root.y)-.11f;
+                const float size=height*(.51f+.64f*rand01());
+                for(int j=0;j<=5;++j)
+                {
+                    const float u=j*.2f;
+                    const V mid=root+(axis*(u*u*.53f)+V(0,0,u*(1.11f-r*.65f)))*size;
+                    const V w=side*(size*(.009f+.095f*std::sin(Pi*u)));
+                    const V normal=Unit(V(0,0,u)-axis);
+                    const Color tint=j==5 ? tip : j<2 ? 0x082031 : 0x20635a;
+                    const int b=m.Add(mid-w,normal,tint,.26f*u*u);
+                    m.Add(mid+w,normal,tint,.26f*u*u);
+                    m.vertices[b].motion=m.vertices[b+1].motion=.001f+u*u*.22f;
+                    if(j) { m.Face(b-2,b-1,b); m.Face(b,b-1,b+1); }
+                }
+            }
+        }
         for(int i=0;i<5800;++i)
         {
             V p(rand01()*110-30,rand01()*78-39,rand01()*31-9);

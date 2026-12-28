@@ -34,7 +34,6 @@ struct Mesh
 {
     std::vector<Vertex> vertices;
     std::vector<int> indices;
-    std::vector<V> pivots; // Optional shared deformation origin per vertex.
     int Add(V p, V n, Color col, float glow=0)
     {
         vertices.push_back({p,n,col,glow});

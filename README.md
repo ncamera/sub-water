@@ -1,10 +1,10 @@
 # sub-water
 
-## Pelagic · The Glass Choir
+## Pelagic · Undertow
 
 [Open the Unreal Engine 5.9 project](Ocean/README.md) for the playable survey dive, art direction, controls, build instructions and performance study.
 
-![Survey vessel approaching the submerged observatory](Ocean/Study/Moonwake.png)
+![Harvesting pods in the underwater orchard](Ocean/Study/Canopy.png)
 
 The [PC design study](Ocean/PCDesign.md) compares controls and tuning options. The [rendering guide](Ocean/Techniques.md) maps effects to costs and limitations.
 

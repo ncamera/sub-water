@@ -7,7 +7,7 @@ editor = ue.EditorAssetLibrary
 graph = ue.MaterialEditingLibrary
 path = "/Game/Generated/M_Pelagic"
 source = (Path(ue.Paths.project_dir()) / "Shaders" / "Water.ush").read_text(encoding="utf-8")
-for shader in ("Fauna.ush", "School.ush"):
+for shader in ("Fauna.ush", "Range.ush"):
     source = source.replace(f'#include "../Shaders/{shader}"', (Path(ue.Paths.project_dir()) / "Shaders" / shader).read_text(encoding="utf-8"))
 if editor.does_asset_exist(path):
     material = editor.load_asset(path)
@@ -45,16 +45,16 @@ def custom(inputs, body, y, output):
 state = node(ue.MaterialExpressionVectorParameter, -1050, 0, parameter_name="OceanState")
 surface = node(ue.MaterialExpressionTextureCoordinate, -1050, 220, coordinate_index=0)
 params = {name: node(ue.MaterialExpressionVectorParameter, -1050, 1300 + 240*i, parameter_name=name)
-          for i, name in enumerate(("HullPoint", "Heading", "PulseOrigin", "Controls", "Optics", "Signal"))}
+          for i, name in enumerate(("HullPoint", "Heading", "PulseOrigin", "Controls", "Optics", "Signal", "Response"))}
 vertex_inputs = {
     "Starboard": node(ue.MaterialExpressionVectorParameter, -1450, -900, parameter_name="Starboard"),
     "ClockData": state, "Controls": params["Controls"], "Heading": params["Heading"], "Optics": params["Optics"],
     "SurfaceInfo": surface,
     "LocalXY": node(ue.MaterialExpressionTextureCoordinate, -1050, -300, coordinate_index=1),
     "LocalZ": node(ue.MaterialExpressionTextureCoordinate, -1050, -500, coordinate_index=2),
-    "HullPoint": params["HullPoint"]
+    "Response": params["Response"], "PulseOrigin": params["PulseOrigin"], "HullPoint": params["HullPoint"]
 }
-custom(vertex_inputs, "return 100*water.Drift(float3(LocalXY, LocalZ.x), SurfaceInfo.y, ClockData.x, LocalZ.y, Controls.z, Heading.xyz, Starboard.xyz, Optics.z, HullPoint.xyz);",
+custom(vertex_inputs, "return 100*water.Drift(float3(LocalXY, LocalZ.x), SurfaceInfo.y, ClockData.x, LocalZ.y, Controls.z, Heading.xyz, Starboard.xyz, Optics.z, HullPoint.xyz, float4(PulseOrigin.xyz,Controls.y), Response.x);",
        -600, ue.MaterialProperty.MP_WORLD_POSITION_OFFSET)
 inputs = {
     "ClockData": state,
@@ -90,7 +90,7 @@ if(Controls.x>0 && z>0 && z<32 && all(uv>0) && all(uv<1))
     visible=.25*sum;
 }
 return water.Shade(WorldP.xyz*.01, EyeP.xyz*.01, Facing.xyz, Paint.rgb, SurfaceInfo,
-    float4(ClockData.xyz,0), float4(HullPoint.xyz,Controls.x), float4(Heading.xyz,0),
+    float4(ClockData.xyz,Response.x), float4(HullPoint.xyz,Controls.x), float4(Heading.xyz,0),
     float4(PulseOrigin.xyz,Controls.y), Optics.xyz, Signal.xyz, Ambient.xy, visible, float3(PositionXY.xy,PositionZ.x));
 """, 250, ue.MaterialProperty.MP_EMISSIVE_COLOR)
 # The game compiles this graph with the target RHI when the scene loads.

@@ -40,6 +40,12 @@ private:
     Sea::V LastAim, LastLamp;
     void UpdateProjector();
     Sea::Dive Dive;
+    void StreamLife();
+    Sea::Mesh Living;
+    TArray<FVector> LivingPositions, LivingNormals;
+    TArray<FVector2D> LivingSurface, LeafCoordinates;
+    TArray<FColor> LivingPaint;
+    uint32 LifeTick=MAX_uint32, Revision=MAX_uint32;
     bool bHideUI=false;
     bool bMute=false;
     bool bBenchmark=false;

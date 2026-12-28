@@ -85,9 +85,8 @@ void Upload(UProceduralMeshComponent& Component,int32 Id)
         Normals.Add(Vector(V.n));
         Paint.Emplace(uint8(V.rgb>>16),uint8(V.rgb>>8),uint8(V.rgb),255);
         Surface.Emplace(V.glow,Id);
-        const Sea::V Center=Mesh.pivots.empty()?V.p:Mesh.pivots[LocalXY.Num()];
-        LocalXY.Emplace(Center.x,Center.y);
-        LocalZ.Emplace(Center.z,V.motion);
+        LocalXY.Emplace(V.p.x,V.p.y);
+        LocalZ.Emplace(V.p.z,V.motion);
     }
     Faces.Append(Mesh.indices.data(),int32(Mesh.indices.size()));
     Component.CreateMeshSection(0,Points,Faces,Normals,Surface,LocalXY,LocalZ,Light,Paint,{},false);
@@ -138,7 +137,12 @@ void ASurveyBoat::BeginPlay()
         Part->SetupAttachment(RootComponent);
         Part->RegisterComponent();
         Parts.Add(Part);
-        Upload(*Part,Id);
+        if(Id!=Sea::Shoal) Upload(*Part,Id);
+        else
+        {
+            Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+            Part->SetCastShadow(false);
+        }
         Part->SetMaterial(0,Water);
     }
     Projector=UTexture2D::CreateTransient(32,32,PF_B8G8R8A8);
@@ -262,8 +266,57 @@ void ASurveyBoat::UpdateProjector()
         [](uint8* Data,const FUpdateTextureRegion2D* Area){delete[] Data;delete Area;});
 }
 
+// Stream one small living section. Recreate its index buffer only when an
+// organism enters or leaves. The fixed reef and its light bake remain resident.
+void ASurveyBoat::StreamLife()
+{
+    if(LifeTick!=MAX_uint32 && Revision==Dive.revision && Dive.ticks>=LifeTick && Dive.ticks-LifeTick<2) return;
+    LifeTick=Dive.ticks;
+    Living.vertices.clear();
+    Living.indices.clear();
+    Dive.DrawLife(Living);
+    auto& Part=*Parts[Sea::Shoal];
+    const int32 N=int32(Living.vertices.size());
+    const bool Rebuild=Revision!=Dive.revision || LivingPositions.Num()!=N;
+    Revision=Dive.revision;
+    if(!N)
+    {
+        if(LivingPositions.Num()) Part.ClearMeshSection(0);
+        LivingPositions.Reset();
+        return;
+    }
+    LivingPositions.Reset(N);
+    LivingNormals.Reset(N);
+    LivingSurface.Reset(N);
+    LivingPaint.Reset(N);
+    LeafCoordinates.Reset(N);
+    int Rail=0;
+    for(const auto& V:Living.vertices)
+    {
+        LivingPositions.Add(Cm(V.p));
+        LivingNormals.Add(Vector(V.n));
+        LivingPaint.Emplace(uint8(V.rgb>>16),uint8(V.rgb>>8),uint8(V.rgb),255);
+        LivingSurface.Emplace(V.glow,Sea::Shoal);
+        // Each three-rail blade carries one continuous midrib and two margins.
+        const bool Leaf=V.motion>=2.f;
+        LeafCoordinates.Emplace(Leaf?V.motion:0.f,Leaf?float(Rail++%3)-1.f:0.f);
+    }
+    if(Rebuild)
+    {
+        TArray<int32> Faces;
+        Faces.Append(Living.indices.data(),int32(Living.indices.size()));
+        TArray<FVector2D> Light;
+        Light.Init(FVector2D(1,1),N);
+        Part.CreateMeshSection(0,LivingPositions,Faces,LivingNormals,LivingSurface,LeafCoordinates,{},Light,LivingPaint,{},false);
+        UE_LOG(LogTemp,Display,TEXT("Living section: %d vertices, %d triangles"),N,Faces.Num()/3);
+    }
+    else
+        Part.UpdateMeshSection(0,LivingPositions,LivingNormals,LivingSurface,LeafCoordinates,{}, {},LivingPaint,{});
+}
+
 void ASurveyBoat::Present()
 {
+    StreamLife();
     UpdateProjector();
     Camera->FieldOfView=Settings.Fov;
     Camera->PostProcessSettings.BloomIntensity=Settings.Bloom;
@@ -279,6 +332,7 @@ void ASurveyBoat::Present()
     Water->SetVectorParameterValue(TEXT("Signal"),Parameter(Dive.beacon));
     Parts[Sea::Plankton]->SetVisibility(Settings.Detail>0);
     Water->SetVectorParameterValue(TEXT("OceanState"),FLinearColor(Dive.age,Dive.style,Dive.found?1.f:0.f));
+    Water->SetVectorParameterValue(TEXT("Response"),FLinearColor(Dive.reflex,0,0));
     Water->SetVectorParameterValue(TEXT("HullPoint"),Parameter(Dive.sub));
     Water->SetVectorParameterValue(TEXT("Heading"),Parameter(Dive.Forward()));
     Water->SetVectorParameterValue(TEXT("PulseOrigin"),Parameter(Dive.origin));
@@ -308,21 +362,53 @@ void ASurveyBoat::CaptureGallery()
         {{47,4,7},{54,18,10.4f},2,2,15},
         {{30.49f,-2.06f,-2.56f},{49,-9,4},1,1,21},
         {{49.84f,-5.39f,-.76f},{58,15,6},2,2,23},
-        {{8.48f,-3.21f,-1.82f},{29,5,2},0,0,3}
+        {{8.48f,-3.21f,-1.82f},{29,5,2},0,0,3},
+        {{.64f,-3.95f,.81f},{3.7f,-2.3f,-.22f},0,0,4},
+        {{2,1.7f,1.35f},{6,3.7f,1.45f},0,0,4}
     };
-    constexpr int Cuts[]={0,3,8,4,6,5,7};
+    constexpr int Cuts[]={0,9,10,3,8,4,5};
     const int Cycle=bFilm?120:85;
     const int Id=Frame/Cycle;
     if(Id>=(bFilm?int(UE_ARRAY_COUNT(Cuts)):int(UE_ARRAY_COUNT(Plates)))) {FPlatformMisc::RequestExit(false); return;}
+    // Shader startup time must not affect the simulation phase.
+    if(Frame==0 && FPlatformTime::Seconds()-LastTime<2.8) { Present(); return; }
     const int N=bFilm?Cuts[Id]:Id, Phase=Frame%Cycle;
+    // The opening cut drives actual controls, including a collection and a ping.
+    // Later cuts use a detached camera for observation at animal scale.
+    if(bFilm && Id==0)
+    {
+        bMute=true;
+        bHideUI=false;
+        Sea::Controls Pilot;
+        Pilot.interact=Phase==47;
+        Pilot.ping=Phase==75;
+        Pilot.throttle=Phase>79?.89f:0.f;
+        Dive.Step(1.f/24,Pilot);
+        Rotor=Dive.age*2;
+        Present();
+        if(Phase>=24)
+        {
+            const FString Clip=FString::Printf(TEXT("Reel/Shot%04d.png"),Phase-24);
+            FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/Clip,false,false);
+        }
+        ++Frame;
+        return;
+    }
     const Shot& ShotData=Plates[N];
     Dive.style=ShotData.Look;
     Dive.station=ShotData.Station;
     Dive.beacon=Dive.station==1 ? Sea::Meridian : (Dive.station==2 ? Sea::Spire : Sea::Lens);
     const float Tween=bFilm?FMath::Clamp((Phase-24)/95.f,0.f,1.f):.5f;
-    Dive.age=ShotData.Seconds+(bFilm?4*(Tween-.5f):float(Phase-70)/60);
+    Dive.age=ShotData.Seconds+(bFilm?(Phase-72)/24.f:float(Phase-70)/60);
+    Dive.pulse=100;
+    if(bFilm && (N==9 || N==10))
+    {
+        Dive.pulse=Phase<50?100.f:(Phase-50)/24.f;
+        if(Phase==50) ++Dive.wave;
+    }
     Rotor=Dive.age*2;
     Dive.sub={};
+    Dive.velocity={};
     Dive.yaw=Dive.pitch=0;
     if(N==6) {Dive.sub={41,-6,-1};Dive.yaw=-.358771f;Dive.pitch=.380675f;}
     if(N==7) {Dive.sub={54,5,1};Dive.yaw=1.19029f;Dive.pitch=.398603f;}
@@ -330,13 +416,19 @@ void ASurveyBoat::CaptureGallery()
     const V face=Sea::Unit(ShotData.Focus-ShotData.Eye);
     const V side=Sea::Unit(Sea::Cross({0,0,1},face));
     const float drift=Tween-.5f;
-    Dive.camera=ShotData.Eye+side*(drift*(N==3?3.f:1.25f))+face*(drift*1.7f);
+    const float dolly=N>=9?.46f:1.f;
+    Dive.camera=ShotData.Eye+side*(dolly*drift*(N==3?3.f:1.25f))+face*(dolly*drift*1.7f);
     const V Sight=Sea::Unit(ShotData.Focus-Dive.camera);
     bHideUI=bMute=true;
+    if(Phase==0 && Frame!=0)
+    {
+        Dive.garden=Sea::Garden{};
+        Dive.school=Sea::School{};
+        ++Dive.revision;
+    }
+    Dive.AdvanceLife(bFilm?1.f/24:1.f/60,false);
     Present();
     Camera->SetWorldLocationAndRotation(Cm(Dive.camera),Vector(Sight).Rotation());
-    // Allow cold editor shader jobs to complete before taking the first plate.
-    if(Frame==0 && FPlatformTime::Seconds()-LastTime<2.8) return;
     if((!bFilm && Phase==70) || (bFilm && Phase>=24))
     {
         const FString Name=bFilm?FString::Printf(TEXT("Reel/Shot%04d.png"),Id*96+Phase-24):FString::Printf(TEXT("Plate%d.png"),Id);
@@ -472,6 +564,13 @@ void ASurveyBoat::CheckInput(APlayerController* PC)
         if(I<5 && Frame==160+120*I) Press(EKeys::Tab,true);
         if(I<5 && Frame==161+120*I) Press(EKeys::Tab,false);
     }
+    if(Frame==784) Press(Settings.Interact,true);
+    if(Frame==785) Press(Settings.Interact,false);
+    if(Frame==788)
+    {
+        if(Dive.samples!=1 || Revision!=Dive.revision || !Revision) Fail(TEXT("living mesh collection"));
+        FScreenshotRequest::RequestScreenshot(FPaths::ProjectSavedDir()/TEXT("Collected.png"),false,false);
+    }
     if(Frame==790)
     {
         if(Settings.Open) {Fail(TEXT("menu close")); return;}
@@ -486,7 +585,7 @@ void ASurveyBoat::CheckInput(APlayerController* PC)
             Fail(TEXT("main audio mix silent, clipped or missing"));
             return;
         }
-        UE_LOG(LogTemp,Display,TEXT("DiveCheck passed: raw motion, inversion, sensitivity, lamp, keyboard tabs, pause and resume"));
+        UE_LOG(LogTemp,Display,TEXT("DiveCheck passed: raw motion, inversion, sensitivity, lamp, keyboard tabs, pause, resume and collect"));
         FPlatformMisc::RequestExit(false);
     }
 }

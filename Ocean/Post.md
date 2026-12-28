@@ -1,12 +1,13 @@
-# Pelagic · The Glass Choir
+# Pelagic · Undertow
 
-At 84 metres, a brass dial hangs between two cliffs. Look up. Something with the same markings is swimming overhead.
+Try sending a sonar pulse before you move. The nearest pod folds first. A few metres farther on, a school of fish breaks apart. Stay still long enough and you can watch them regroup.
 
-Take Gannet No. 7 through a garden of white sponges, past a school of striped cuttlefish and up to a harp strung with blue light. Three instruments are waiting for a sonar pulse.
+![Gannet No. 7 entering the underwater orchard](Study/Canopy.png)
 
-![Gannet No. 7 and the leviathan above the Orrery](Study/Moonwake.png)
+Pilot Gannet No. 7 through an orchard at 84 metres. Slip between the stems, catch a fish or pick a glowing fruit. The empty husk stays behind. Farther down the gorge, three giant flowers answer your sonar.
 
-This is a playable Windows prototype built in Unreal Engine 5.9. Try the same dive in three kinds of light. Press **1** for Moonwake, **2** for Cinnabar or **3** for Noctiluca.
+![The orchard up close](Study/Orchard.png)
 
-![Cinnabar over the mineral chimneys](Study/Cinnabar.png)
-![Noctiluca at Tide Spire](Study/Noctiluca.png)
+**Undertow** is a playable Windows prototype built in Unreal Engine 5.9. Press **E** to send a pulse and **Q** to collect a sample or record a signal. Switch the light with **1** for Canopy, **2** for Honey or **3** for Cyanotype.
+
+[Controls and build instructions](README.md) · [Art direction](ArtDirection.md)

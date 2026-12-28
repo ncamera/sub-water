@@ -119,11 +119,11 @@ void Survey()
         };
         travel(1,0,0,2);
         sample();
-        Check(boat.station==1 && !boat.found && Length(boat.beacon-Meridian)<.001f,"Meridian Gate active");
+        Check(boat.station==1 && !boat.found && Length(boat.beacon-Meridian)<.001f,"Ember Shelf active");
         travel(0,0,1,1.25f);
         travel(1,-.2f,0,3);
         sample();
-        Check(boat.station==2 && !boat.found && Length(boat.beacon-Spire)<.001f,"Tide Spire active");
+        Check(boat.station==2 && !boat.found && Length(boat.beacon-Spire)<.001f,"The Veil active");
         travel(.4f,1,0,2);
         sample();
         boat.Step(dt,record);
@@ -258,6 +258,7 @@ void Impact()
             boat.Step(1.f/fps,swim);
             peak=std::max(peak,boat.impact);
         }
+        std::cout<<"Impact "<<fps<<" Hz: peak "<<peak<<", sustained "<<boat.impact<<", x "<<boat.sub.x<<", z "<<boat.sub.z<<", vx "<<boat.velocity.x<<'\n';
         Check(peak>.4f && peak<=1 && boat.impact<.01f,"impact decays under sustained thrust");
         Check(boat.velocity.x>6,"seabed contact preserves lateral speed");
     }
@@ -339,49 +340,74 @@ void Separation()
     Check(Occlusion({},{0,0,1},16)>15.99f,"clear vertical projector ray");
 }
 
+#include "SchoolTests.h"
+#include "GardenTests.h"
+
 namespace Water
 {
-using float3=V;
-using std::floor;
-using std::sin;
-using std::cos;
 using std::min;
 using std::max;
-float length(V a) { return Length(a); }
-#include "../Shaders/School.ush"
+#include "../Shaders/Range.ush"
 }
 
-void SchoolSweep()
+void Ecology()
 {
-    Mesh flock;
-    BuildPart(flock,Shoal);
-    const auto& v=flock.vertices;
-    std::cout<<"School population: "<<v.size()/36<<'\n';
-    Check(v.size()>=36*48 && v.size()%36==0 && flock.pivots.size()==v.size(),"school population and pivots");
-    for(size_t i=0;i<v.size();i+=36)
-    {
-        const V p=flock.pivots[i];
-        Check(Length(ResolveReef(p,4.62f)-p)<.0011f,"school swept radius");
-        for(float t : {0.f,1.7f,5.1f})
-        {
-            const V swim=Water::SchoolOffset(p,{150,0,0},t,v[i].motion);
-            const V midpoint=(v[i].p+v[i+1].p)*.5f+swim;
-            for(int step=-9;step<=10;++step)
-            {
-                const V hull=step==10 ? p+swim : midpoint+V(.4f*step,0,0);
-                V last;
-                for(size_t j=i;j<i+36;++j)
-                {
-                    const V q=v[j].p+Water::SchoolOffset(flock.pivots[j],hull,t,v[j].motion);
-                    Check(Length(q-p)<4.61f && Length(q-hull)>2.6f,"fish left free water");
-                    if(j%3) Check(Length(q-last)<.41f,"fish edge stretched by hull");
-                    last=q;
-                }
-            }
-        }
-    }
     Check(Water::LampRange(28.f)==1 && Water::LampRange(31.99f)<.0001f &&
           Water::LampRange(32.f)==0 && Water::LampRange(std::hypot(31.99f,10.f))==0,"lamp cutoff");
+    for(int fps:{30,60,144})
+    {
+        Dive trial;
+        Advance(trial,{},fps,fps);
+        Check(trial.ticks==60,"fixed-rate ecosystem");
+        const Member* target=trial.Target();
+        Check(target!=nullptr,"opening has an accessible specimen");
+        const uint32_t id=target->id;
+        const bool fruit=target->species==Species::Pod;
+        Check(!trial.Act(id,fruit ? Dive::Action::Capture : Dive::Action::Harvest),"wrong tool");
+        Check(!trial.Act(id+5000,Dive::Action::Damage,1.f),"stale ID");
+        Check(!trial.Act(id,Dive::Action::Damage,-1.f),"negative damage");
+        Check(trial.Act(id,Dive::Action::Damage,.25f) && target->health==.75f,"health persists");
+        trial.found=true;
+        Controls collect;
+        collect.interact=true;
+        trial.Step(0,collect);
+        Check(trial.station==1 && !trial.samples && target->Alive(),"recording takes priority");
+        trial.Step(0,collect);
+        Check(trial.samples==1 && trial.pods+trial.catches==1 && !target->Alive() && trial.sampleFlash>1,"collect nearby living specimen");
+        Check(!trial.Act(id,Dive::Action::Damage,1.f),"removed member inaccessible");
+    }
+    Dive kill;
+    const V fish=kill.school.fish.front().life.position;
+    kill.yaw=std::atan2(fish.y,fish.x);
+    kill.pitch=std::atan2(fish.z,std::hypot(fish.x,fish.y));
+    for(auto& p:kill.garden.plants) p.life.state=State::Harvested;
+    const auto* victim=kill.Target();
+    Check(victim && victim->species==Species::Fish,"fish selectable");
+    Mesh live,removed;
+    kill.DrawLife(live);
+    Check(kill.Act(victim->id,Dive::Action::Damage,1.f) && victim->state==State::Dead && !kill.samples,"lethal damage is not a catch");
+    kill.DrawLife(removed);
+    Check(removed.indices.size()<live.indices.size(),"dead fish leaves the mesh");
+    kill=Dive{};
+    Check(!kill.samples && kill.Target(),"reset repopulates");
+    for(auto& p:kill.garden.plants) p.life.state=State::Harvested;
+    Controls catchFish;
+    catchFish.interact=true;
+    kill.Step(0,catchFish);
+    Check(kill.catches==1 && kill.samples==1,"fish capture");
+    kill=Dive{};
+    for(auto& f:kill.school.fish) f.life.state=State::Captured;
+    kill.Step(0,catchFish);
+    Check(kill.pods==1 && kill.samples==1,"pod collection");
+    kill=Dive{};
+    for(auto& f:kill.school.fish) f.life.state=State::Captured;
+    for(auto& p:kill.garden.plants) p.life.state=State::Harvested;
+    Member& hidden=kill.school.fish.front().life;
+    hidden.state=State::Alive;
+    hidden.position={0,0,Bed(0,0)-1};
+    kill.sub={0,0,Bed(0,0)+3.f};
+    kill.pitch=-1.16f;
+    Check(!kill.Target(),"no harvest through the seabed");
 }
 
 void Geometry()
@@ -414,7 +440,7 @@ int main()
 {
     int failures=0;
     for (auto test : {Navigation,Contact,Survey,SonarBoundary,Orbit,CameraAtSeabed,BowAtSeabed,
-                      Collision,Impact,Benchmark,Consistency,Separation,SchoolSweep,Geometry})
+                      Collision,Impact,Benchmark,Consistency,Separation,SchoolTests,GardenTests,Ecology,Geometry})
     {
         try { test(); }
         catch (const std::exception& error)

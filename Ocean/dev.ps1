@@ -104,11 +104,11 @@ if ($Action -eq "gallery") {
         "Captured 672 frames under $saved/Reel"
         return
     }
-    foreach ($i in 0..8) {
+    foreach ($i in 0..10) {
         $shot=Get-Item "$saved/Plate$i.png"
         if ($shot.LastWriteTime -lt $start -or $shot.Length -lt 1024) {throw "Missing plate $i"}
     }
-    "Captured nine views under $saved"
+    "Captured eleven views under $saved"
     return
 }
 if ($Action -eq "check") {

@@ -1,58 +1,50 @@
-# Pelagic · The Glass Choir
+# Pelagic · Undertow
 
-At 84 metres, the first thing you see is a pair of instruments. One is made of brass. The other flexes its fins and swims overhead.
+## The orchard at 84 metres
 
-![Gannet No. 7 approaches the Orrery beneath the leviathan in Moonwake](Study/Moonwake.png)
+From the stern of Gannet No. 7, a survey station should look like an enormous version of the fruit growing beside the boat. Both have a warm core inside a cage of curved ribs. You can tell them apart by watching the current. The fruit bends away from the hull. The station stays rooted in the gorge.
 
-## Three stops on one dive
+![Gannet No. 7 between the fruiting stems of the Nursery](Study/Canopy.png)
 
-Give each station a shape the pilot can recognize with the instruments hidden. Carry one detail from an animal into a nearby machine, then let their movement tell them apart.
+Keep the boat low in the frame. Let one root enter from above and leave a gap in the foliage ahead. A school of small fish crossing that gap gives the leviathan overhead its scale. The supplied dive recordings informed the timing of this reveal and the separation of near and distant cliffs.
 
-**The Orrery · circles.** Break the black basalt with red fans and cups of white sponge. Keep the middle of the rift open. The leviathan's glowing ribs echo the graduations on the brass dial below it. Let a wave travel out to the edges of its fins and down to the flukes. The small silver fish give the eye a unit of scale.
+![The leviathan crossing the light above a school of fish](Study/Leviathan.png)
 
-![Light follows the ribs, fins and trailing filaments of the leviathan](Study/Leviathan.png)
+## What moves
 
-**Meridian Gate · shelves.** Turn into a yard of mineral chimneys. Stagger the ledges so that a sideways move reveals the depth between them. Eight striped cuttlefish carry the same bands across the opening in short, uneven pulses. The suspended sun wheel gives the pilot a single point to aim for among the horizontal lines.
+A leaf has a visible midrib, fine veins and a curled edge. Group the pigments by plant, from deep teal through moss to wine red. Alternate narrow buds with broad copper flowers. Leave enough open water around a ripe pod to see its stem bend.
 
-**Tide Spire · strings.** Rise into a chamber of fluted columns. Hang short chains of blue crystals from the crowns and leave a break around the ivory harp. Five jellies trail pink ribbons between the strands. The ribbons take longer to change direction than the bells. The straight harp strings should be easy to pick out even in silhouette.
+![Veined leaves, open flowers and caged fruit at close range](Study/Orchard.png)
 
-| Meridian Gate in Cinnabar | Tide Spire in Noctiluca |
+- **Pass close.** The holdfast stays put. The stalk yields and the leaves fold in the wake. Watch the tip settle as the boat moves away.
+- **Send sonar with E.** Look for a delay between the nearest plant closing and the next one reacting. Small fish scatter, then resume swimming together.
+- **Face a specimen within 6 m.** When prompted, press **Q** to harvest a fruit or catch a small fish. A harvested stem keeps its empty husk. A caught fish leaves the school. The count lasts for this dive.
+- **Survey a station.** Send a pulse within 13 m and wait for the return. **Q** records a confirmed signal before it can collect another specimen.
+
+## Three views of the same dive
+
+The number keys switch lighting anywhere. These pairings give each look a particular test. Repeat with the lamp off (**F**) and the interface hidden (**H**).
+
+| Key | Look and site | Visual check |
+| --- | --- | --- |
+| **1** | Canopy at the Nursery | Keep the leviathan's back distinct against mint light. Leave a clear path between the dark stems. |
+| **2** | Honey at Ember Shelf | Let amber haze separate the mineral ledges. Preserve the striped cuttlefish against the broad orange flower. |
+| **3** | Cyanotype at the Veil | Trace the pale ribbons below each jelly against blue water. Keep a gap between them and the tall ribs of the station. |
+
+| Ember Shelf | The Veil |
 | --- | --- |
-| ![Cuttlefish and the orange mineral terraces](Study/Cinnabar.png) | ![Jellies and hanging crystals](Study/Noctiluca.png) |
+| ![Striped cuttlefish over the open station](Study/Honey.png) | ![Jellies trailing pale ribbons in blue water](Study/Cyanotype.png) |
 
-## Three ways to see the same water
+## The pilot's view
 
-The pilot can switch lighting anywhere. The pairings above are suggestions. To check a new asset, hold the camera still, switch through all three looks and repeat with the lamp off (**F**). These are the default bindings.
+Keep the centre clear. Depth sits at the lower left. Bearing and distance sit at the lower right when markers are on. One line between them carries the current action or the result of a ping. Check that a muted player can tell a miss from a successful return.
 
-| Key | Look | What should survive the change |
-| --- | --- | --- |
-| **1** | Moonwake | Blue daylight separates the dark cliffs. The white sponge rims should still show folds, and the leviathan's back should stand clear of the shaft above it. |
-| **2** | Cinnabar | Amber haze compresses the distance. Check for a gap in brightness between the coral, the cuttlefish and the signal at the gate. |
-| **3** | Noctiluca | Violet shadows leave room for pinpoints of ice blue. Check that the pilot can distinguish a hanging crystal from the survey target by its shape and surroundings. |
+Press **Esc** to pause. Use Manrope Medium for labels and Bold for emphasis. Align values on the right and show the slider on the selected row. The active category has a short vertical mark so colour is only one of the cues. Test long bindings and both scale limits at 720p and 1440p.
 
-## The pilot's instruments
+![Camera settings with one active slider and independent sensitivity values](Study/Camera.png)
 
-**Gannet No. 7.** Keep the pressure hull low in the view. Sweep the two planes outward like the lips of the sponges. Brass ribs over dark turquoise enamel should let the pilot read a bank. Keep the spinning screw visible inside its guard. Test the view at the default 83° field of view and 11 m chase setting, then back into a wall and watch the camera retract and return.
+## Reference studies
 
-**Under way.** The left dial carries depth, speed and lamp state. The right dial shows bearing relative to the bow. Its inner ring marks the 13 m sonar range. Approach the active station, send a pulse with **E**, wait for contact and record with **Q**. Check the miss, the cooldown and the recording prompt with the sound muted. With sound on, listen for the motor winding down as the vessel coasts and the reply after a successful pulse.
+Study the layers of a [Monterey Bay Aquarium kelp forest](https://www.montereybayaquarium.org/animals-the-ocean/ecosystems/kelp-forest) for the relationship between shelter and open water. [MBARI's redhead larvacean](https://www.mbari.org/animal/redhead-larvacean/) suggested the space between an organism and its outer enclosure. For the blue lighting study, look at how [Anna Atkins arranged algae on sensitized paper](https://www.metmuseum.org/art/collection/search/286656). Preserve the gaps that make each silhouette readable.
 
-**At rest.** Press **Esc** to open a field book. Keep the dark cloth spine fixed, set the selected page in ivory and draw the active row in rust ink. The scale, value and a short explanation should stay visible together. Repeat the fine tick marks of the depth gauge along each slider.
-
-![Camera page with engraved ray, two independent mouse axes and chase distance](Study/Camera.png)
-
-Bellefair sets headings and the depth figure. Crimson Text SemiBold Italic gives the station names and marginal notes a different voice. Alegreya Sans Medium carries the working labels. The marine illustrations and instrument marks come from [Pelagic Plates](Tools/TypePlates.py), a small typeface drawn for this dive. Keep every action legible without its illustration. Check the interface at 720p and 1440p, with long bindings, high contrast, both instrument size limits and reduced motion.
-
-## Reference notes
-
-The supplied recordings informed framing and timing. Their footage, audio and assets stay outside the build.
-
-| Recording | Moment | Observation to keep |
-| --- | --- | --- |
-| 17.40.23 | 00:00–00:10 | A shoal makes the scale of a single luminous animal apparent. |
-| 17.40.23 | 00:15–00:23 | A warm structure catches the eye just as the scale changes. Give the pilot a moment to find it. |
-| 17.43.15 | 00:17–00:52 | Haze separates successive cliffs. Preserve a dark gap around the vessel's bright trim. |
-| 17.43.15 | 01:42–02:34 | Darkness makes bearings uncertain. Keep the fixed station and the moving animal distinct. |
-
-For the living lights, compare [MBARI's bloody-belly comb jelly](https://www.mbari.org/animal/bloody-belly-comb-jelly/) with the [Monterey Bay Aquarium's strawberry squid](https://www.montereybayaquarium.org/animals/animals-a-to-z/strawberry-squid). Study how a line of bright points describes a curved surface. For the vent field, use [Big Pagoda](https://schmidtocean.org/cruise-log-post/big-pagoda-reflection/) to study how irregular shelves grow around a vertical core. For the boat and book, follow the [Met's examples of Art Nouveau](https://www.metmuseum.org/essays/art-nouveau) from a natural curve to a useful object. The creatures and instruments in Pelagic are fictional.
-
-See the [rendering and simulation notes](Techniques.md) and [playable acceptance checks](README.md#acceptance-scenarios).
+See the [simulation notes](Techniques.md) and [controls](README.md).

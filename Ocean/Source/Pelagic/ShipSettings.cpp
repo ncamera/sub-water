@@ -30,12 +30,14 @@ FString ShipType::KeyName(const FKey& Key,bool Long)
     return Name.IsEmpty() ? Key.GetFName().ToString() : Name;
 }
 
-void ShipType::Fit(FSlateFontInfo& Type,const FString& Text,float Width)
+float ShipType::Fit(FSlateFontInfo& Type,const FString& Text,float Width)
 {
     // Slate uses proportional advances, so character counts penalize short key names.
     auto Measure=FSlateApplicationBase::Get().GetRenderer()->GetFontMeasureService();
     const float Extent=Measure->Measure(FStringView(Text),Type).X;
-    if(Extent>Width) Type.Size*=Width/Extent*.96f;
+    if(Extent<=Width) return Extent;
+    Type.Size*=Width/Extent*.96f;
+    return Measure->Measure(FStringView(Text),Type).X;
 }
 
 namespace
@@ -48,7 +50,10 @@ bool IsOffscreenRun()
 }
 constexpr auto Section=TEXT("Pelagic.Instruments");
 constexpr int Visible=7, Bindings=3;
-constexpr float RowTop=160, RowHeight=54, Rail=693, Travel=256;
+constexpr float RowTop=151, RowHeight=54, Rail=695, Travel=214;
+constexpr float ValueX=1076, PrevX=659, NextX=1113;
+constexpr float MenuW=1200, MenuH=704;
+float MenuScale(float W,float H) { return FMath::Min(W/1320.f,H/765.f); }
 float SliderPosition(float X)
 {
     return FMath::Clamp((X-Rail)/Travel,0.f,1.f);
@@ -124,7 +129,7 @@ const TArray<Option>& Page(int Index)
                    TEXT("Unlimited"),TEXT("30 FPS"),TEXT("45 FPS"),TEXT("60 FPS"),TEXT("75 FPS"),TEXT("90 FPS"),
                    TEXT("120 FPS"),TEXT("144 FPS"),TEXT("165 FPS"),TEXT("240 FPS")),
             SWITCH_ROW(VSync,"Vertical sync","Match display refresh to prevent tearing. This may add input latency."),
-            DIAL(RenderScale,"Render scale","Render fewer pixels to improve performance. Instruments stay at full resolution.",50,100,5)
+            DIAL(RenderScale,"Render scale","Render fewer pixels to improve performance. Text stays at full resolution.",50,100,5)
         },{
             CHOICE(AA,"Anti-aliasing","FXAA smooths edges cheaply. TAA uses previous frames to reduce shimmer.",
                    TEXT("Off"),TEXT("FXAA"),TEXT("TAA")),
@@ -151,13 +156,13 @@ const TArray<Option>& Page(int Index)
             KEY_ROW(Boost,"Boost","Increase thrust while travelling."),
             KEY_ROW(Ping,"Sonar","Send a pulse to locate nearby signals."),
             KEY_ROW(Light,"Headlamp","Switch the vessel's lamp on or off."),
-            KEY_ROW(Interact,"Interact","Use the nearby target when prompted."),
+            KEY_ROW(Interact,"Interact","Record a signal, harvest a ripe plant or catch a nearby fish."),
             KEY_ROW(Reset,"Restart dive","Return the vessel to the start of the dive."),
-            KEY_ROW(HideHUD,"Instruments","Hide or show the dive instruments."),
+            KEY_ROW(HideHUD,"Dive display","Hide or show depth, navigation and prompts."),
             KEY_ROW(MuteKey,"Mute","Silence all audio or restore the mix."),
-            KEY_ROW(Style1,"Moonwake","Switch to Moonwake lighting."),
-            KEY_ROW(Style2,"Cinnabar","Switch to Cinnabar lighting."),
-            KEY_ROW(Style3,"Noctiluca","Switch to Noctiluca lighting.")
+            KEY_ROW(Style1,"Canopy","Switch to Canopy lighting."),
+            KEY_ROW(Style2,"Honey","Switch to Honey lighting."),
+            KEY_ROW(Style3,"Cyanotype","Switch to Cyanotype lighting.")
         },{
             SWITCH_ROW(Mute,"Mute all","Silence the entire mix while preserving individual channel levels."),
             DIAL(Master,"Master","Set the overall sound level.",0,1,.05f),
@@ -168,8 +173,8 @@ const TArray<Option>& Page(int Index)
             SWITCH_ROW(BackgroundAudio,"Audio in background","Keep game audio playing when another window has focus. Applies after saving."),
             {nullptr,TEXT("Test sonar"),TEXT("Listen to a sonar pulse at the current master and sonar levels.")}
         },{
-            DIAL(UIScale,"Instrument size","Adjust the size of the dive instruments.",.8f,1.25f,.05f),
-            SWITCH_ROW(HighContrast,"High contrast","Increase contrast between instruments, labels and the water behind them."),
+            DIAL(UIScale,"HUD size","Adjust the size of depth, navigation and prompts.",.8f,1.25f,.05f),
+            SWITCH_ROW(HighContrast,"High contrast","Increase the contrast of the menus and dive display."),
             SWITCH_ROW(ReducedMotion,"Reduce motion","Reduce camera motion and remove menu animations."),
             SWITCH_ROW(Hints,"Control hints","Show brief guidance for the current dive controls."),
             SWITCH_ROW(Markers,"Target markers","Show navigation cues for points of interest.")
@@ -303,8 +308,8 @@ void FShipSettings::Show(APlayerController* PC)
                           .SetLockMouseToViewportBehavior(EMouseLockMode::DoNotLock));
     PC->bShowMouseCursor=true;
     // Start over the first row so the cursor and keyboard focus agree.
-    const float Unit=FMath::Min(Resolution.X/1320.f,Resolution.Y/765.f);
-    PC->SetMouseLocation(Resolution.X/2,FMath::RoundToInt(Resolution.Y*.5f+(RowTop+RowHeight*.5f-352)*Unit));
+    const float Unit=MenuScale(Resolution.X,Resolution.Y);
+    PC->SetMouseLocation(Resolution.X/2,FMath::RoundToInt(Resolution.Y*.5f+(RowTop+RowHeight*.5f-MenuH*.5f)*Unit));
 }
 
 void FShipSettings::Close(APlayerController* PC)
@@ -384,7 +389,7 @@ void FShipSettings::ChangeTab(int Index)
 {
     Tab=(Index+TabCount)%TabCount;
     First=Row=0;
-    Focus=Transition=0;
+    Transition=0;
     Drag=false;
 }
 
@@ -494,9 +499,10 @@ struct FConsoleRect
     float X,Y,W,H;
     bool Hit(float U,float WPos) const { return U>=X && U<X+W && WPos>=Y && WPos<Y+H; }
 };
-FConsoleRect Category(int I) { return {32,RowTop+I*57.f,228,51}; }
-constexpr FConsoleRect Resume{32,620,228,52}, Quit{32,531,228,48};
-constexpr FConsoleRect DefaultsButton{761,620,186,52}, ApplyButton{966,620,198,52};
+constexpr FConsoleRect Rows{360,RowTop,790,Visible*RowHeight};
+FConsoleRect Category(int I) { return {50,RowTop+I*RowHeight,237,RowHeight}; }
+constexpr FConsoleRect Resume{46,605,260,56}, Quit{316,605,168,56};
+constexpr FConsoleRect DefaultsButton{720,605,219,56}, ApplyButton{957,605,193,56};
 constexpr FConsoleRect Reject{392,398,198,50}, Confirm{610,398,198,50};
 }
 
@@ -510,9 +516,7 @@ void FShipSettings::Tick(APlayerController* PC,float Dt)
         return;
     }
     Feedback=FMath::Max(0.f,Feedback-Dt);
-    if(!ReducedMotion) Clock+=Dt;
     Transition=ReducedMotion ? 1.f : FMath::Min(1.f,Transition+Dt*5);
-    Focus=ReducedMotion ? Row-First : FMath::FInterpTo(Focus,float(Row-First),Dt,19.f);
 
     float X,Y;
     const bool HasMouse=!IsOffscreenRun() && PC->GetMousePosition(X,Y);
@@ -566,7 +570,7 @@ void FShipSettings::Tick(APlayerController* PC,float Dt)
         if(Press(Category(I))) { ChangeTab(I); return; }
 
     const auto& Options=Page(Tab);
-    if((Moving || Click) && FConsoleRect{313,RowTop,851,Visible*RowHeight}.Hit(X,Y))
+    if((Moving || Click) && Rows.Hit(X,Y))
     {
         int Index=First+int((Y-RowTop)/RowHeight);
         if(Options.IsValidIndex(Index))
@@ -576,7 +580,7 @@ void FShipSettings::Tick(APlayerController* PC,float Dt)
             {
                 Drag=Options[Row].Slider && X>=Rail-12 && X<=Rail+Travel+12;
                 if(Drag) Adjust(0,SliderPosition(X));
-                else Adjust(X<(Options[Row].Slider ? Rail+Travel/2 : 920) && X>630 ? -1 : 1);
+                else Adjust(X>=PrevX-24 && X<Rail ? -1 : 1);
                 return;
             }
         }
@@ -599,6 +603,35 @@ void FShipSettings::Tick(APlayerController* PC,float Dt)
 bool FShipSettings::SmokeTest()
 {
     FShipSettings Test;
+    Test.ChangeTab(1);
+    if(Test.AA!=1 || Page(1)[0].Value(Test)!=TEXT("FXAA")) return false;
+    Test.Adjust(1);
+    if(Test.AA!=2 || Page(1)[0].Value(Test)!=TEXT("TAA")) return false;
+    Test.Dialog=EDialog::Defaults;
+    Test.Answer(nullptr,true);
+    if(Test.AA!=1 || Test.Dirty()) return false;
+    // Hit regions must agree with the layout at both slider ends and at each page.
+    if(!Rows.Hit(Rail,RowTop) || !Rows.Hit(Rail+Travel,RowTop+Visible*RowHeight-1) ||
+       Rows.Hit(NextX,RowTop+Visible*RowHeight) || Rows.Hit(ApplyButton.X,ApplyButton.Y)) return false;
+    for(int I=0;I<TabCount;++I)
+    {
+        const auto R=Category(I);
+        if(!R.Hit(R.X+12,R.Y+RowHeight*.5f) || R.Hit(R.X,R.Y+RowHeight) ||
+           Rows.Hit(R.X+R.W,R.Y)) return false;
+    }
+    for(int I=0;I<TabCount;++I)
+    {
+        Test.ChangeTab(I);
+        const auto& Options=Page(I);
+        for(int J=0;J<Options.Num();++J)
+        {
+            Test.Select(J);
+            const float Y=Rows.Y+(Test.Row-Test.First+.5f)*RowHeight;
+            if(!Rows.Hit(PrevX,Y) || !Rows.Hit(NextX,Y) || Test.Row!=J) return false;
+        }
+        Test.Select(Options.Num());
+        if(Test.Row!=0 || Test.First!=0) return false;
+    }
     Test.ChangeTab(Bindings);
     Test.Select(15);
     if(Test.First!=9 || Test.Dirty()) return false;
@@ -656,190 +689,97 @@ void FShipSettings::Draw(UCanvas* Canvas,UFont* Font)
 {
     if(!Open || !Canvas || !Font) return;
     const float W=Canvas->ClipX,H=Canvas->ClipY;
-    Scale=FMath::Min(W/1320,H/765);
+    Scale=MenuScale(W,H);
     if(Scale<=0) { Scale=1; return; }
-    OriginX=(W-1200*Scale)/2;
-    OriginY=(H-704*Scale)/2;
+    OriginX=(W-MenuW*Scale)/2;
+    OriginY=(H-MenuH*Scale)/2;
     auto Point=[&](float X,float Y){return FVector2D(OriginX+X*Scale,OriginY+Y*Scale);};
-    const FLinearColor Ink(.004f,.022f,.035f),Cloth(.009f,.058f,.069f);
-    const FLinearColor Paper=HighContrast ? FLinearColor::White : FLinearColor(.91f,.81f,.61f);
-    const FLinearColor Foil(1,.61f,.26f),Ivory(1,.89f,.69f);
-    const FLinearColor Copper=HighContrast ? FLinearColor(.24f,.02f,.004f) : FLinearColor(.38f,.064f,.016f);
-    const FLinearColor Print=HighContrast ? FLinearColor::Black : FLinearColor(.012f,.063f,.073f);
-    const FLinearColor Rule=HighContrast ? Print : FLinearColor(.48f,.396f,.25f);
-    const FLinearColor Dim=HighContrast ? Print : FLinearColor(.114f,.149f,.129f);
-    auto Line=[&](float X,float Y,float A,float B,FLinearColor Color,float Thickness=1)
-    {
-        Canvas->K2_DrawLine(Point(X,Y),Point(A,B),FMath::Max(1.f,Thickness*Scale),Color);
-    };
+    const FLinearColor Ink(.001f,.008f,.014f);
+    const FLinearColor Text=FLinearColor::White;
+    const FLinearColor Muted=HighContrast ? Text : FLinearColor(.57f,.68f,.71f);
+    const FLinearColor Accent=HighContrast ? FLinearColor(.61f,1,.93f) : FLinearColor(.25f,1,.78f);
     auto Box=[&](FConsoleRect R,FLinearColor Color)
     {
         FCanvasTileItem Tile(Point(R.X,R.Y),FVector2D(R.W*Scale,R.H*Scale),Color);
         Tile.BlendMode=SE_BLEND_Translucent;
         Canvas->DrawItem(Tile);
     };
-    auto Label=[&](float X,float Y,const FString& Text,float Size,FLinearColor Color,bool Center=false,FName Face=NAME_None,float Width=0)
+    auto Shade=[&](float Opacity){ Box({-OriginX/Scale,-OriginY/Scale,W/Scale,H/Scale},Ink.CopyWithNewOpacity(Opacity)); };
+    auto Label=[&](float X,float Y,const FString& Copy,float Size,FLinearColor Tint,float Width,float Anchor=0,bool Bold=false)
     {
-        FSlateFontInfo Type(Font,FMath::Max(8.f,Size*Scale),Face);
-        if(Width>0) ShipType::Fit(Type,Text,Width*Scale);
-        FCanvasTextItem Item(Point(X,Y),FText::FromString(Text),Type,Color);
-        Item.bCentreX=Center;
+        FSlateFontInfo Type(Font,FMath::Max(8.f,Size*Scale),Bold ? FName(TEXT("Bold")) : NAME_None);
+        const float Pixels=ShipType::Fit(Type,Copy,Width*Scale);
+        FCanvasTextItem Item(Point(X-Anchor*Pixels/Scale,Y),FText::FromString(Copy),Type,Tint);
         Item.bCentreY=true;
         Canvas->DrawItem(Item);
     };
-    auto Diamond=[&](float X,float Y,float R,FLinearColor Color)
-    {
-        for(float D:{-1.f,1.f})
-        {
-            Line(X,Y-R,X+R*.74f*D,Y,Color,1.5f);
-            Line(X,Y+R,X+R*.74f*D,Y,Color,1.5f);
-        }
-    };
-    auto Border=[&](FConsoleRect R,FLinearColor Color)
-    {
-        for(float D:{-1.f,1.f})
-        {
-            const float Y=R.Y+(D>0 ? 0 : R.H),X=R.X+(D>0 ? 0 : R.W);
-            Line(R.X+11,Y,R.X+R.W-11,Y,Color);
-            Line(X,R.Y+11,X,R.Y+R.H-11,Color);
-            for(float Side:{-1.f,1.f})
-            {
-                const float U=R.X+(Side>0 ? 0 : R.W);
-                Line(U+Side*11,Y,U,Y+D*11,Color);
-            }
-        }
-    };
-    auto Button=[&](FConsoleRect R,const TCHAR* Name,bool Primary=false)
+    auto Button=[&](FConsoleRect R,const TCHAR* Name,bool Active=false,bool Filled=false)
     {
         const bool Hot=R.Hit(MouseX,MouseY);
-        if(Primary) Box(R,Hot ? Copper : Print);
-        Border({R.X+4,R.Y+4,R.W-8,R.H-8},Primary ? Foil : Hot ? Copper : Rule);
-        Label(R.X+R.W/2,R.Y+R.H/2,Name,16,Primary ? Ivory : Hot ? Copper : Print,true);
+        if(Active) Box(R,Hot ? Text : Accent);
+        else if(Hot) Box(R,Accent.CopyWithNewOpacity(.1f));
+        Label(R.X+R.W*.5f,R.Y+R.H*.5f,Name,16,Active ? Ink : Hot || Filled ? Accent : Text,R.W-24,.5f,Active || Filled);
     };
-    auto Shade=[&](float Opacity){ Box({-OriginX/Scale,-OriginY/Scale,W/Scale,H/Scale},Ink.CopyWithNewOpacity(Opacity)); };
 
-    // The edges of the stacked leaves and a shaded binding stay fixed between pages.
-    Shade(.57f);
-    Box({-6,-5,1216,725},Ink);
-    Box({291,0,914,712},Rule);
-    Box({291,0,911,708},Paper);
-    Line(291,705,1202,705,Rule);
-    Box({0,0,292,704},Cloth);
-    Box({292,0,908,704},Paper);
-    for(int I=0;I<18;++I)
-    {
-        const float A=.27f*FMath::Square(1-I/18.f);
-        Box({292+I*2.f,0,2,704},Ink.CopyWithNewOpacity(A));
-        Box({290-I*2.f,0,2,704},Ink.CopyWithNewOpacity(A));
-    }
-    Border({13,13,262,678},Foil);
-    Border({18,18,252,668},FLinearColor(.25f,.26f,.14f));
-    Border({306,13,881,678},Rule);
-
-    Label(144,51,TEXT("S"),26,Foil,true,TEXT("Plate"));
-    Label(144,92,TEXT("The Glass Choir"),26,Ivory,true,TEXT("Title"));
-    Label(144,125,TEXT("D I V E    P A U S E D"),11,Foil,true);
-    Line(38,149,250,149,Foil);
-    const TCHAR* Numerals[]={TEXT("I"),TEXT("II"),TEXT("III"),TEXT("IV"),TEXT("V"),TEXT("VI")};
-    for(int I=0;I<TabCount;++I)
-    {
-        const FConsoleRect R=Category(I);
-        const float Y=R.Y+R.H/2;
-        const bool Hot=R.Hit(MouseX,MouseY);
-        if(Tab==I || Hot)
-        {
-            Box(R,Foil.CopyWithNewOpacity(Tab==I ? .10f : .05f));
-            Diamond(235,Y,6,Foil);
-        }
-        Label(61,Y,Numerals[I],14,Foil,true,TEXT("Title"));
-        Label(92,Y,Tabs[I],19,Tab==I || Hot ? Foil : Ivory,false,TEXT("Title"));
-    }
-    Line(38,513,250,513,Foil);
-    Label(144,555,TEXT("F10    Quit game"),15,Quit.Hit(MouseX,MouseY) ? Foil : Ivory,true);
-    Border(Resume,Foil);
-    Label(144,646,Dirty() ? TEXT("Esc    Discard & resume") : TEXT("Esc    Resume dive"),16,
-          Resume.Hit(MouseX,MouseY) ? Ivory : Foil,true);
-
-    // A copperplate ray and an engraved section number on the flyleaf.
-    const float Lift=ReducedMotion ? 0 : FMath::Square(1-Transition);
-    Label(344,48,FString::Printf(TEXT("S E T T I N G S      /      %02d"),Tab+1),12,Copper);
-    Label(340+22*Lift,96,Tabs[Tab],37,Print,false,TEXT("Title"));
-    Label(755,74+Lift*7,TEXT("R"),78,Print,true,TEXT("Plate"));
-    Label(966,62,TEXT("Tab     Change page"),15,Print);
-    Label(966,93,Tab==Bindings ? TEXT("Scroll     More keys") : TEXT("Arrows     Adjust"),15,Print);
-    Line(326,144,1164,144,Print,1.5f);
-    Line(326,148,1164,148,Rule);
+    // One row has focus. A page change fades the content in place so that
+    // pointer targets never move during navigation.
+    Shade(HighContrast ? .98f : .87f);
     const auto& Options=Page(Tab);
-    const float YFocus=RowTop+(Focus+.5f)*RowHeight;
-    Box({322,YFocus-25,841,50},Copper.CopyWithNewOpacity(.085f));
-    Diamond(337,YFocus,7,Copper);
-    if(Options.Num()>Visible)
+    if(Dialog==EDialog::None)
     {
-        const float Pitch=Visible*RowHeight/Options.Num();
-        Box({1173,RowTop,2,Visible*RowHeight},Rule);
-        Box({1172,RowTop+First*Pitch,4,Visible*Pitch},Copper);
-    }
-    for(int I=First;I<FMath::Min(Options.Num(),First+Visible);++I)
-    {
-        const Option& O=Options[I];
-        const float Y=RowTop+(I-First+.5f)*RowHeight;
-        const bool Locked=Tab==0 && I==1 && Mode==1;
-        const FLinearColor Color=Locked ? Dim : I==Row ? Copper : Print;
-        Line(326,Y+27,1164,Y+27,Rule);
-        Label(358+Lift*(11+(I-First)*3),Y,O.Label,18,Color);
-        if(O.Different(*this,Saved)) Diamond(610,Y,4,Copper);
-        float Center=920;
-        if(O.Slider)
+        Label(68,81,TEXT("Settings"),35,Text,315,0,true);
+        Label(1124,85,Tab==Bindings ? TEXT("Tab   Change page        Enter   Rebind") : TEXT("Tab   Change page        Arrows   Adjust"),14,Muted,484,1);
+        for(int I=0;I<TabCount;++I)
         {
-            const float Position=Rail+Travel*(this->*O.Slider-O.Low)/(O.High-O.Low);
-            for(int J=0;J<=20;++J)
+            const FConsoleRect R=Category(I);
+            const bool Active=Tab==I;
+            if(Active) Box({R.X,R.Y+16,3,R.H-32},Accent);
+            Label(R.X+18,R.Y+R.H*.5f,Tabs[I],18,Active ? Accent : R.Hit(MouseX,MouseY) ? Text : Muted,R.W-26,0,Active);
+        }
+        if(Options.Num()>Visible)
+        {
+            const float Pitch=Rows.H/Options.Num();
+            Box({1164,Rows.Y,2,Rows.H},Muted.CopyWithNewOpacity(.25f));
+            Box({1164,Rows.Y+First*Pitch,2,Visible*Pitch},Accent);
+        }
+        const float Alpha=ReducedMotion || HighContrast ? 1.f : 1.f-.42f*FMath::Square(1-Transition);
+        for(int I=First;I<FMath::Min(Options.Num(),First+Visible);++I)
+        {
+            const Option& O=Options[I];
+            const float Y=RowTop+(I-First+.5f)*RowHeight;
+            const bool Selected=I==Row,Locked=Tab==0 && I==1 && Mode==1;
+            const auto Color=(Selected ? Accent : Locked ? Muted : Text).CopyWithNewOpacity(Alpha);
+            if(Selected)
+                Box({Rows.X,Y-RowHeight*.5f,Rows.W,RowHeight},Accent.CopyWithNewOpacity(HighContrast ? .16f : .095f));
+            Label(382,Y,O.Label,17,Color,246,0,Selected);
+            if(O.Different(*this,Saved)) Box({371,Y-2,4,4},Accent);
+            if(Selected && O.Slider)
             {
-                const float X=Rail+Travel*J/20;
-                Line(X,Y-3,X,Y-(J%5 ? 6 : 10),X<=Position ? Copper : Dim);
+                const float Fill=Travel*(this->*O.Slider-O.Low)/(O.High-O.Low);
+                Box({Rail,Y-1,Travel,2},Muted.CopyWithNewOpacity(.45f));
+                if(Fill>0) Box({Rail,Y-1,Fill,2},Accent);
+                Box({Rail+Fill-2,Y-7,4,14},Accent);
             }
-            Line(Rail,Y,Rail+Travel,Y,Dim);
-            if(Position>Rail) Line(Rail,Y,Position,Y,Copper,2);
-            Diamond(Position,Y,10,Copper);
-            Center=1051;
-        }
-        if(O.Binding) Border({808,Y-20,224,40},I==Row ? Copper : Rule);
-        if(!O.Binding && O.Id && !Locked)
-        {
-            for(float D:{-1.f,1.f})
+            if(Selected && !Locked && !O.Binding && O.Id)
             {
-                const float X=O.Slider && D<0 ? 658 : 920+D*211;
-                Line(X,Y-6,X+6*D,Y,Copper,1.7f);
-                Line(X,Y+6,X+6*D,Y,Copper,1.7f);
+                for(float D:{-1.f,1.f})
+                {
+                    const float X=D<0 ? PrevX : NextX;
+                    for(float Sign:{-1.f,1.f})
+                        Canvas->K2_DrawLine(Point(X-3*D,Y+Sign*5),Point(X+2*D,Y),FMath::Max(1.f,1.8f*Scale),Accent);
+                }
             }
+            Label(ValueX,Y,O.Value(*this),17,Color,O.Slider ? 146 : 350,1,Selected);
         }
-        const FString Value=O.Value(*this);
-        Label(Center,Y,Value,17,Color,true,NAME_None,O.Binding ? 207.f : 0.f);
+        const TCHAR* Help=Options[Row].Help;
+        Label(382,566,Feedback>0 ? Notice : Help,15,Feedback>0 ? Accent : Muted,754);
+        Button(Resume,Dirty() ? TEXT("Esc   Discard & resume") : TEXT("Esc   Resume"));
+        Button(Quit,TEXT("F10   Quit"));
+        Button(DefaultsButton,TEXT("F9   Reset all"));
+        Button(ApplyButton,TEXT("F5   Apply"),Dirty(),true);
+        return;
     }
-    if(Options.Num()<Visible)
-    {
-        // A sonogram in the unruled space. The trace rests when motion is reduced.
-        const float Phase=ReducedMotion ? 0 : Clock*1.2f;
-        for(int I=-74;I<=74;++I)
-        {
-            const float T=I*.17f;
-            const float R=1.3f+23*FMath::Square(FMath::Cos(T*.65f+Phase))*
-                FMath::Abs(FMath::Sin(T*1.7f))*FMath::Exp(-.023f*T*T);
-            Line(744+I*5,488-R,744+I*5,488+R,FMath::Abs(I)<12 ? Copper : Rule);
-        }
-    }
-    Label(344,566,Options[Row].Help,17,Print,false,TEXT("Italic"));
-    Line(326,598,1164,598,Print);
-    Line(326,602,1164,602,Rule);
-    Button(DefaultsButton,TEXT("F9    Reset all"));
-    Button(ApplyButton,TEXT("F5    Apply"),true);
-    Label(344,646,Feedback>0 ? Notice : Dirty() ? TEXT("Unsaved changes") :
-          Tab==Bindings ? TEXT("Enter    Rebind key") : TEXT("Enter    Select"),16,Dirty() ? Copper : Print);
-    if(Dialog==EDialog::None) return;
 
-    Shade(.76f);
-    Box({257,219,686,266},Paper);
-    Border({267,229,666,246},Copper);
-    Diamond(600,246,7,Copper);
     FString Title,DetailText;
     const TCHAR* Action=TEXT("Confirm");
     switch(Dialog)
@@ -876,9 +816,9 @@ void FShipSettings::Draw(UCanvas* Canvas,UFont* Font)
         break;
     default: break;
     }
-    Label(600,284,Title,30,Print,true,TEXT("Title"));
-    Label(600,341,DetailText,17,Print,true,TEXT("Italic"));
-    if(Dialog==EDialog::Listen) Label(600,423,TEXT("Esc    Cancel"),17,Copper,true);
+    Label(600,270,Title,30,Text,920,.5f,true);
+    Label(600,336,DetailText,17,Muted,920,.5f);
+    if(Dialog==EDialog::Listen) Label(600,423,TEXT("Esc   Cancel"),16,Accent,360,.5f);
     else
     {
         Button(Reject,Dialog==EDialog::Video ? TEXT("Revert") : TEXT("Cancel"),!Accept);

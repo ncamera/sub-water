@@ -11,7 +11,7 @@ struct FSlateFontInfo;
 namespace ShipType
 {
     FString KeyName(const FKey& Key,bool Long=false);
-    void Fit(FSlateFontInfo& Type,const FString& Text,float Width);
+    float Fit(FSlateFontInfo& Type,const FString& Text,float Width);
 }
 
 struct FShipValues
@@ -21,7 +21,7 @@ struct FShipValues
     float Master=1, Ambience=1, Engine=1, Effects=1, Sonar=1;
     bool LevelTravel=false, InvertY=false, ToggleBoost=false, ReducedMotion=false;
     bool HighContrast=false, Mute=false, BackgroundAudio=false, Hints=true, Markers=true;
-    int Detail=2, AA=2, FrameCap=0, Mode=1;
+    int Detail=2, AA=1, FrameCap=0, Mode=1;
     float RenderScale=100;
     bool VSync=false;
     FIntPoint Resolution{1920,1080};
@@ -55,7 +55,7 @@ private:
     int Row=0, First=0, Conflict=-1;
     bool Drag=false, Accept=false, GameplayAudio=false;
     float MouseX=-1, MouseY=-1, Scale=1, OriginX=0, OriginY=0;
-    float Transition=0, Focus=0, Clock=0, Feedback=0, Repeat=0;
+    float Transition=0, Feedback=0, Repeat=0;
     double Deadline=0;
     FString Notice;
 

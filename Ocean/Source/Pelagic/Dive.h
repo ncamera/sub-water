@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Reef.h"
+#include "Garden.h"
+#include "School.h"
 
 namespace Sea
 {
@@ -27,9 +29,23 @@ struct Dive
     bool lamp=true, found=false, missed=false, complete=false;
     int style=0, station=0;
     V origin;
+    Garden garden;
+    School school;
+    uint32_t wave=0, revision=0, ticks=0;
+    float sampleFlash=0, reflex=0;
+    int nearby=0, samples=0, pods=0, catches=0;
+    // Actions only affect the currently reachable, visible organism.
+    enum class Action { Harvest, Capture, Damage };
+    const Member* Target() const;
+    bool Act(uint32_t id,Action action,float amount=0);
+    void AdvanceLife(float dt,bool calm);
+    void DrawLife(Mesh& out) const;
     void Step(float dt, const Controls& input);
     V Forward() const;
     V Sight() const;
     V RayCenter() const;
+private:
+    double remainder=0;
+    uint32_t lastEcho=0;
 };
 }

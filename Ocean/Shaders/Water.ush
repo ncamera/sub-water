@@ -3,16 +3,32 @@
 struct PelagicWater
 {
     #include "../Shaders/Fauna.ush"
-    #include "../Shaders/School.ush"
-    float3 Drift(float3 p, float part, float t, float motion, float spin, float3 heading, float3 axis, float calm, float3 hull)
+    #include "../Shaders/Range.ush"
+    float3 Drift(float3 p, float part, float t, float motion, float spin, float3 heading, float3 axis, float calm, float3 hull, float4 ping, float reflex)
     {
         float3 displacement=0;
-        if (part==3 || part==6) displacement=FaunaDrift(p,part,t,motion,calm);
-        else if (part==4) displacement=SchoolOffset(p,hull,t,motion);
+        if (part==3 || part==6)
+        {
+            // Alter the phase inside the authored swept envelope. Local ripples
+            // travel down a filament, then subside after the wave has passed.
+            float d=length(p-ping.xyz);
+            float dt=ping.w-d/13.;
+            float curl=smoothstep(0.,.23,dt)*(1-smoothstep(.24,1.56,dt))*(1-smoothstep(12.,13.,d));
+            float startle=part==3 ? reflex : max(curl,1-smoothstep(2.,6.,length(p-hull)));
+            displacement=FaunaDrift(p,part,t+startle*(part==3?1.08:.84)*(1-.85*calm),motion,calm);
+        }
+        else if(part==4) displacement=0;
         else if(motion>0)
         {
             float sway=sin(t*.72+p.x*.35+p.z*.41)+.38*sin(t*1.04+p.y*.22);
             displacement=float3(.69,.46,.05)*sway*motion*(1-.92*calm);
+            if(part==5)
+            {
+                float3 d=p-hull;
+                float touch=1.-smoothstep(1.8,4.2,length(d));
+                float echo=1.-smoothstep(0.,1.6,abs(length(p-ping.xyz)-13.*ping.w));
+                displacement+=motion*float3(d.xy,-1.4)*(touch+.3*echo*saturate(2.-ping.w*2.));
+            }
         }
         else if(motion<0)
         {
@@ -53,10 +69,14 @@ struct PelagicWater
         float3 view=lineOfSight/dist;
         float3 sun=normalize(float3(.68,-.36,.54));
         float mu=saturate(dot(view,sun));
-        float3 deep=lerp(float3(.0008,.0045,.009),float3(.0025,.004,.0065),thermal);
-        deep=lerp(deep,float3(.00055,.0009,.0035),night);
-        float3 sky=lerp(float3(.052,.283,.441),float3(.32,.18,.09),thermal);
-        sky=lerp(sky,float3(.016,.039,.136),night);
+        // Cut-paper silhouettes against the high canopy. Only the light
+        // wells reach ivory. The channel floor always holds a blue-black.
+        float3 deep=lerp(float3(.00055,.003,.0065),float3(.005,.0016,.004),thermal);
+        deep=lerp(deep,float3(.0003,.001,.007),night);
+        float3 sky=lerp(float3(.068,.56,.39),float3(.76,.307,.078),thermal);
+        sky=lerp(sky,float3(.035,.22,.624),night);
+        float3 paper=lerp(float3(1.13,1.24,.71),float3(1.37,.88,.37),thermal);
+        paper=lerp(paper,float3(.48,.86,1.29),night);
         float depth=smoothstep(-.44,.78,view.z+.013*eye.z);
         float2 horizon=view.xy/max(.04,.37+view.z);
         float2 surface=horizon*.72+eye.xy*.022;
@@ -75,18 +95,23 @@ struct PelagicWater
                 veins+=smoothstep(.45,.93,Grain(q+t*.022)*.74+.26*Grain(q*3.96-t*.038));
             }
         }
-        float3 water=deep+sky*(.011+.24*depth*depth)*(.51+.77*fractal);
-        // Strong light breaks through irregular strips of the ice above the fissure.
-        float2 cell=(eye.xy+view.xy*36.)*.19;
-
-        float gap=pow(saturate(Grain(cell*float2(.73,1.1)+t*.016)),3);
-        water+=sky*gap*depth*depth*.29;
-        water+=sky*pow(mu,7)*(.06+veins*.113)*(.98-.4*night);
-        water+=lerp(float3(.68,.98,.97),float3(1,.6,.26),thermal)*sunDisk*(.76-.72*night);
+        float2 cell=(eye.xy+view.xy*38.)*.145;
+        float gap=Grain(cell*float2(.8,1.26)+t*.016)*.72+.28*fractal;
+        float field=saturate(view.z+.47+.009*eye.z);
+        float3 water=deep+sky*(.014+.66*depth*depth)*(.36+.67*fractal);
+        // Slanted veils of light break into thin brush strokes at the roof.
+        float2 shaftUV=float2(view.y+.46*view.z,view.x-.65*view.z);
+        shaftUV+=float2(eye.y+.46*eye.z,eye.x-.65*eye.z)*.018;
+        float blade=Grain(shaftUV*float2(11.,2.1)+.023*t);
+        float ray=Grain(shaftUV*float2(54.,4.1)-.009*t);
+        float portal=pow(saturate(dot(view,normalize(float3(.83,-.16,.48)))),12);
+        float wash=portal*(.21+.64*field)*(.19+blade*.61+ray*.17);
+        water+=sky*pow(mu,5)*(.025+veins*.053);
+        water+=paper*(wash*.61+.21*sunDisk+.35*smoothstep(.46,.91,gap)*pow(field,5))*(1-.74*night);
         float2 ripple=surface*float2(6.,17.);
-        water+=sky*pow(saturate(Waves(ripple,t)),3)*.17*smoothstep(.24,.8,view.z);
+        water+=paper*pow(saturate(Waves(ripple,t)),3)*.065*smoothstep(.24,.8,view.z);
         float3 amber=lerp(float3(1,.43,.098),float3(1,.17,.031),thermal);
-        float3 aqua=lerp(float3(.13,.76,1),float3(.34,.56,1),night);
+        float3 aqua=lerp(float3(.42,1,.76),float3(.34,.56,1),night);
         float3 toLamp=p-hull.xyz;
         float falloff=dot(toLamp,toLamp);
         float cone=smoothstep(.88,.989,dot(aim.xyz,toLamp*rsqrt(.00001+falloff)))*hull.w*visibility*LampRange(sqrt(falloff));
@@ -121,7 +146,7 @@ struct PelagicWater
                     albedo*=.85+.29*Grain(strata*17.3);
                 }
             }
-            float3 skylight=lerp(float3(.13,.40,.62),float3(.44,.33,.16),thermal);
+            float3 skylight=lerp(float3(.16,.58,.45),float3(.62,.32,.14),thermal);
             float zfade=smoothstep(-8,6,p.z);
             float3 light=skylight*(.125*ao+solar*diffuse*(.4+.84*zfade)*(.77+1.1*caustic*caustic))*(1-.81*night);
             light+=amber*(1.3+state.z*1.2)*ao/(1+.29*lensDist*lensDist);
@@ -148,45 +173,71 @@ struct PelagicWater
                 lit=brass*(.046+light*.73+stripe*float3(.19,.148,.091))*(.71+.39*patina);
                 lit+=aqua*rim*.27*(.4+.6*stripe)+albedo*glow;
                 lit+=spec*lerp(sky,float3(1,.68,.36),bronze)*.9;
-                lit+=float3(.22,.097,.017)*saturate(-local.x-.52)*saturate(n.z*.48+.32);
+                lit+=float3(.20,.082,.012)*saturate(-local.x-.52)*saturate(n.z*.48+.32);
             }
-            if(part==4) lit*=.52;
+            if(part==4)
+            {
+                // Warm transmitted rims on the turning edges of leaves and fish.
+                float back=pow(saturate(dot(view,sun)),3);
+                float key=smoothstep(.12,.8,diffuse);
+                lit=albedo*(.105+glow+light*.81+paper*(.18*key+.18*back));
+                lit+=paper*rim*(.04+.13*back)*(.51+.41*glow);
+                if(local.x>=1.99)
+                {
+                    // Leaf-space engraving follows the deforming stem and margins.
+                    float u=local.x-2., edge=abs(local.y);
+                    float ribs=abs(frac(12.*u-1.1*edge-.72*edge*edge)-.5);
+                    float pattern=(1.-smoothstep(.01,.07,ribs))*smoothstep(.0,.28,edge)*(1.-edge);
+                    float spine=1.-smoothstep(.0,.07,edge);
+                    float fleck=Grain(float2(u*34,local.y*4));
+                    float detail=1.-smoothstep(5.,19.,dist);
+                    lit*=.65+.24*fleck;
+                    lit+=paper*(spine*.072+pattern*.125+pow(fleck,10)*.051)*detail;
+                    lit+=albedo*.25*pow(edge,7);
+                }
+            }
             if(mainActor>0)
             {
                 float wave=.5+.5*sin(local.y*1.73-t*1.42+local.z*1.1);
                 float veil=saturate(dot(n,-sun)*.65+.35);
-                float3 iridescence=lerp(float3(.044,.53,.83),float3(.58,.21,.64),wave*.61+rim*.33);
-                lit=lit*(part==3?.61:.55)+iridescence*(rim*.56+veil*.056)*(.62+.38*wave);
-                lit+=albedo*pow(saturate(wave),12)*.52*glow;
-                lit+=albedo*(.18+.34*wave)*saturate(glow);
+                float3 ink=lerp(float3(.008,.041,.065),float3(.08,.21,.165),veil);
+                float3 pigment=part==3 ? lerp(ink,float3(.28,.54,.38),smoothstep(.48,.67,diffuse)*.48)
+                    : lerp(albedo*.42,albedo*.86,smoothstep(.28,.44,diffuse));
+                float response=part==3 ? state.w : 1-smoothstep(2.,6.,length(toLamp));
+                float3 vein=lerp(float3(.66,.98,.72),float3(1.42,.34,.078),response);
+                if(part==3) lit=ink*.17+pigment*.33+albedo*light*.14+vein*saturate(glow*.68)*(.46+.51*wave);
+                else lit=pigment*(light*.92+.21+glow*.38)+vein*saturate(glow)*.12;
+                lit+=paper*rim*.097+.11*veil*ink;
+                lit+=vein*pow(saturate(wave),12)*.39*glow;
             }
             float echo=length(p-ping.xyz)-min(ping.w,1.)*13;
             float ring=1-smoothstep(.03,.24,abs(echo))+.27*(1-smoothstep(.1,1.45,abs(echo+.45)));
             if(part!=1) lit+=aqua*ring*(1.24-.81*optics.z)*saturate((1.34-ping.w)*3);
         }
-        float density=(.041+.014*thermal+.018*night)*lerp(1.27,.74,smoothstep(-9,16,.5*(eye.z+p.z)));
-        float3 absorb=exp(-max(0.,dist-4)*density*float3(1.82,1.08,.94));
+        float density=(.047+.004*thermal+.011*night)*lerp(1.27,.74,smoothstep(-9,16,.5*(eye.z+p.z)));
+        float3 absorb=exp(-max(0.,dist-4)*density*float3(1.32,.92,1.04));
         if(part==1) absorb=1;
         if(part==2) absorb=0;
-        if(part==3 || part==6) absorb=sqrt(absorb);
+        if(part==3) absorb=pow(absorb,.065);
+        if(part==6) absorb=pow(absorb,.36);
         // Deep canyon strata hide distant landmarks while illuminated animals
         // keep legible contours. Warm vent dust settles below the suspended crown.
         float remote=smoothstep(25.,55.,dist);
-        if(part!=1) absorb*=1-remote*.88;
+        if(part!=1) absorb*=1-remote*(part==3?.47:.88);
         float3 result=lerp(water,lit,absorb);
         if(part!=1)
         {
             float3 dVent=float3(49,-11,-1)-eye;
             float3 v=dVent-view*clamp(dot(dVent,view),0.,dist);
             v.z*=.46;
-            result+=float3(.22,.034,.0025)*exp2(-dot(v,v)*.021)*smoothstep(25.,41.,eye.x);
+            result+=float3(.112,.032,.004)*exp2(-dot(v,v)*.021)*smoothstep(25.,41.,eye.x);
             float3 dSpire=float3(54,16,11)-eye;
             float3 s=dSpire-view*clamp(dot(dSpire,view),0.,dist);
-            result+=float3(.042,.057,.18)*exp2(-dot(s,s)*.034)*smoothstep(29.,45.,eye.x);
+            result+=float3(.034,.091,.158)*exp2(-dot(s,s)*.034)*smoothstep(29.,45.,eye.x);
         }
         float3 d=lens-eye;
         float3 miss=d-view*clamp(dot(d,view),0.,dist);
-        result+=amber*(.41+state.z)/(1+dot(miss,miss)*1.95);
+        result+=amber*(.21+state.z)/(1+dot(miss,miss)*1.95);
         // Forward scattering inside the finite lamp cone.
         if(part!=1 && hull.w>0)
         {

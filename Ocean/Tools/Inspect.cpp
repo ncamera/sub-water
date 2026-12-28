@@ -55,7 +55,7 @@ void Png(const wchar_t* name, UINT w, UINT h, D3D11_MAPPED_SUBRESOURCE pixels)
     TRY(enc->Commit());
 }
 
-struct InspectionVertex { Vertex v; float part; V pivot; };
+struct InspectionVertex { Vertex v; float part, rail; };
 struct Float4 { V v; float w=0; };
 struct Interval { ComPtr<ID3D11Query> begin,end; };
 
@@ -109,15 +109,14 @@ int wmain(int argc,wchar_t** argv) try
     TRY(device->CreatePixelShader(pcode->GetBufferPointer(),pcode->GetBufferSize(),nullptr,&ps));
     c->VSSetShader(vs.Get(),nullptr,0);
     c->PSSetShader(ps.Get(),nullptr,0);
-    static_assert(sizeof(InspectionVertex)==52);
+    static_assert(sizeof(InspectionVertex)==44);
     D3D11_INPUT_ELEMENT_DESC inputs[]={
         {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D11_INPUT_PER_VERTEX_DATA,0},
         {"NORMAL",0,DXGI_FORMAT_R32G32B32_FLOAT,0,12,D3D11_INPUT_PER_VERTEX_DATA,0},
         {"COLOR",0,DXGI_FORMAT_R32_UINT,0,24,D3D11_INPUT_PER_VERTEX_DATA,0},
-        {"TEXCOORD",0,DXGI_FORMAT_R32G32B32_FLOAT,0,28,D3D11_INPUT_PER_VERTEX_DATA,0},
-        {"TEXCOORD",1,DXGI_FORMAT_R32G32B32_FLOAT,0,40,D3D11_INPUT_PER_VERTEX_DATA,0}};
+        {"TEXCOORD",0,DXGI_FORMAT_R32G32B32A32_FLOAT,0,28,D3D11_INPUT_PER_VERTEX_DATA,0}};
     ComPtr<ID3D11InputLayout> il;
-    TRY(device->CreateInputLayout(inputs,5,vcode->GetBufferPointer(),vcode->GetBufferSize(),&il));
+    TRY(device->CreateInputLayout(inputs,4,vcode->GetBufferPointer(),vcode->GetBufferSize(),&il));
     c->IASetInputLayout(il.Get());
     c->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
@@ -130,8 +129,9 @@ int wmain(int argc,wchar_t** argv) try
         BuildPart(part,i);
         if (part.indices.empty() || part.indices.size()%3) throw std::runtime_error("Incomplete mesh.");
         const UINT base=UINT(verts.size());
-        for (size_t j=0;j<part.vertices.size();++j)
-            verts.push_back({part.vertices[j],float(i),part.pivots.empty()?part.vertices[j].p:part.pivots[j]});
+        int rail=0;
+        for(const auto& v:part.vertices)
+            verts.push_back({v,float(i),i==Shoal && v.motion>=2.f ? float(rail++%3)-1.f : 0.f});
         for (int j:part.indices)
         {
             if (size_t(j)>=part.vertices.size()) throw std::runtime_error("Invalid mesh index.");
